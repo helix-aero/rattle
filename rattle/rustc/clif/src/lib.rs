@@ -102,7 +102,7 @@ fn refused(refusal: Refusal) -> Unsupported {
     Unsupported::Case(match refusal {
         Refusal::TooLarge(what) => return Unsupported::TooLarge(what),
         Refusal::FrameTooLarge => "a frame that is too large",
-        Refusal::Unwinding => "a pad that the passes changed",
+        Refusal::Unwinding(what) => what,
         Refusal::NeedsPadding => "an object that can't be aligned",
     })
 }

@@ -43,7 +43,7 @@ pub enum Refusal {
     TooLarge(&'static str),
     FrameTooLarge,
     /// The pads need another form of the function than the passes gave it.
-    Unwinding,
+    Unwinding(&'static str),
     /// An object of more than 16 bytes of alignment has to be padded. The caller does that if
     /// it starts again.
     NeedsPadding,
@@ -112,7 +112,7 @@ impl Backend {
             return Err(Refusal::FrameTooLarge);
         }
         if self.landing.slot != NONE && !landing::is_plain(&self.b) {
-            return Err(Refusal::Unwinding);
+            return Err(Refusal::Unwinding("a flag that isn't only for branches"));
         }
 
         self.encoder.clear();
@@ -132,7 +132,7 @@ impl Backend {
         let frame = emitter.frame;
         let written = emitter.out.finish();
         if self.landing.is_broken {
-            return Err(Refusal::Unwinding);
+            return Err(Refusal::Unwinding("a branch that isn't behind its call"));
         }
         let pushed = self.allocator.used & allocate::KEPT_WORDS;
         match written {

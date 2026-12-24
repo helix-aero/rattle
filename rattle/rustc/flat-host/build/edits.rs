@@ -33,7 +33,7 @@ pub const EDITS: &[Edit] = &[
     Edit {
         file: "emit.rt",
         old: "        if is_silent(*op, life(self, position).end) {\n",
-        new: "        if op.kind == Kind::Incoming && op.x == landing::UNWOUND {
+        new: "        if op.kind == Kind::Incoming && op.x == landing::UNWOUND && walk.is_reached {
             self.landing.meet();
             return walk;
         }
@@ -44,7 +44,10 @@ pub const EDITS: &[Edit] = &[
         old: "        let call = self.catch_up(*op, walk.call);\n",
         new: "        let call = self.catch_up(*op, walk.call);
         if self.landing.is_pending() && op.kind != Kind::Incoming {
-            return walking(landing::leave(self, *op, walk.call), 0);
+            let is_reached = landing::leave(self, *op, walk.call);
+            if op.kind != Kind::Label {
+                return walking(is_reached, 0);
+            }
         }\n",
     },
     Edit {

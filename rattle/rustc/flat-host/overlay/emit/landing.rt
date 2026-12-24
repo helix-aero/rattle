@@ -112,6 +112,11 @@ pub fn leave(e: &mut Emitter<'_>, op: Op, call: u32) -> bool {
             e.out.bind(next);
             true
         }
+        // Both ways lead here, so there is no branch left.
+        Kind::Label => {
+            land(e, call, op.c);
+            true
+        }
         _ => {
             e.landing.is_broken = true;
             true
