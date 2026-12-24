@@ -81,6 +81,10 @@ pub const EDITS: &[Edit] = &[
         self.references.push(Reference { start, field: Field::Mark, target });
     }
 
+    pub fn length(&self) -> u32 {
+        self.bytes.len() as u32
+    }
+
     /// Lets a jump to the label come after its place.
     pub fn expect(&mut self, label: Label) {
         if !self.is_used(label) {

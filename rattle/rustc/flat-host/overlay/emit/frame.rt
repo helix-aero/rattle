@@ -16,9 +16,11 @@ use flat_ir::*;
 pub struct Frame {
     /// Below the saved registers.
     pub size: u32,
+    /// Where the prologue ends.
+    pub body: u32,
 }
 
-pub const NO_FRAME: Frame = Frame { size: 0 };
+pub const NO_FRAME: Frame = Frame { size: 0, body: 0 };
 
 const PAGE: u32 = 4096;
 
@@ -35,14 +37,15 @@ pub fn prologue(e: &mut Emitter<'_>) {
     save(e.out, used, 12);
     save(e.out, used, 13);
     if !is_framed(e) {
+        e.frame.body = e.out.length();
         return;
     }
 
     let above = pushed(used) + 8;
     let size = (e.a.frame_size + above + 15) / 16 * 16 - above;
-    e.frame = Frame { size };
     touch_pages(e.out, size);
     move_rsp(e.out, SUB, size);
+    e.frame = Frame { size, body: e.out.length() };
 }
 
 fn touch_pages(out: &mut Encoder, size: u32) {

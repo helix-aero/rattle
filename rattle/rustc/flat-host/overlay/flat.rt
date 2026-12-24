@@ -57,6 +57,8 @@ pub struct Shape {
     pub pushed: u32,
     /// Below them.
     pub size: u32,
+    /// Where the function has pushed those registers and moved the stack pointer.
+    pub body: u32,
 }
 
 impl Backend {
@@ -127,14 +129,14 @@ impl Backend {
             oldest: 0,
         };
         emitter.run();
-        let size = emitter.frame.size;
+        let frame = emitter.frame;
         let written = emitter.out.finish();
         if self.landing.is_broken {
             return Err(Refusal::Unwinding);
         }
         let pushed = self.allocator.used & allocate::KEPT_WORDS;
         match written {
-            Some(code) => Ok((code, Shape { pushed, size })),
+            Some(code) => Ok((code, Shape { pushed, size: frame.size, body: frame.body })),
             None => Err(Refusal::TooLarge("the encoder")),
         }
     }
