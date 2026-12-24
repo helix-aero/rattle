@@ -12,6 +12,7 @@
 //!   hash that ends in these bits, which finds a miscompiled function by halves.
 //! - `RATTLE_REPORT`: a file. Each module adds a line with its counts, and one for each function
 //!   that Cranelift got, with the reason.
+//! - `RATTLE_DUMP`: a folder for the Cranelift IR of those functions.
 
 use std::cell::RefCell;
 use std::fmt::Write as _;
@@ -41,6 +42,7 @@ struct Options {
     mode: Mode,
     symbols: String,
     report: Option<String>,
+    dump: Option<String>,
 }
 
 static OPTIONS: LazyLock<Options> = LazyLock::new(|| Options {
@@ -51,6 +53,7 @@ static OPTIONS: LazyLock<Options> = LazyLock::new(|| Options {
     },
     symbols: std::env::var("RATTLE_SYMBOLS").unwrap_or_default(),
     report: std::env::var("RATTLE_REPORT").ok(),
+    dump: std::env::var("RATTLE_DUMP").ok(),
 });
 
 thread_local! {
@@ -110,6 +113,10 @@ impl Rattle {
                     panic!("Rattle can't compile {name}: {why}");
                 }
                 self.left += 1;
+                if let Some(folder) = &OPTIONS.dump {
+                    let short: String = name.chars().take(200).collect();
+                    let _ = std::fs::write(format!("{folder}/{short}.clif"), func.to_string());
+                }
                 if OPTIONS.report.is_some() {
                     writeln!(self.reasons, "left {name}: {why}").unwrap();
                 }

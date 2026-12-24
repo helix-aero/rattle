@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Copyright 2026 Helix Aero
+# SPDX-License-Identifier: Apache-2.0
+#
+# For RUSTC_WRAPPER: cargo gives the path of rustc and then its arguments. Only the calls that
+# generate code get the backend. The unstable option behind it must not reach the build scripts,
+# which would take the toolchain for a nightly one.
+set -euo pipefail
+
+backend=${RATTLE_BACKEND:-$(cd "$(dirname "$0")" && pwd)/target/librustc_codegen_rattle.so}
+for argument in "$@"; do
+    case $argument in
+        --emit=*link* | --emit=*obj*)
+            RUSTC_BOOTSTRAP=1 exec "$@" "-Zcodegen-backend=$backend"
+            ;;
+    esac
+done
+exec "$@"

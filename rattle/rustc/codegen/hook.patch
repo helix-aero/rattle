@@ -1,37 +1,13 @@
---- a/src/unwind_module.rs
-+++ b/src/unwind_module.rs
-@@ -9,17 +9,19 @@
- use cranelift_object::{ObjectModule, ObjectProduct};
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -21,6 +21,7 @@
+ indexmap = "2.0.0"
+ libloading = { version = "0.9.0", optional = true }
+ smallvec = "1.8.1"
++rattle-clif = { path = "../../../clif" }
  
- use crate::UnwindContext;
-+use crate::rattle::Rattle;
- 
- /// A wrapper around a [Module] which adds any defined function to the [UnwindContext].
- pub(crate) struct UnwindModule<T> {
-     pub(crate) module: T,
-     unwind_context: UnwindContext,
-+    rattle: Rattle,
- }
- 
- impl<T: Module> UnwindModule<T> {
-     pub(crate) fn new(mut module: T, pic_eh_frame: bool) -> Self {
-         let unwind_context = UnwindContext::new(&mut module, pic_eh_frame);
--        UnwindModule { module, unwind_context }
-+        UnwindModule { module, unwind_context, rattle: Rattle::default() }
-     }
- }
- 
-@@ -90,6 +92,10 @@
-         ctx: &mut Context,
-         ctrl_plane: &mut ControlPlane,
-     ) -> ModuleResult<()> {
-+        if let Some((entry, sites)) = self.rattle.define(&mut self.module, func, &ctx.func)? {
-+            self.unwind_context.add_entry(&mut self.module, entry, sites);
-+            return Ok(());
-+        }
-         self.module.define_function_with_control_plane(func, ctx, ctrl_plane)?;
-         self.unwind_context.add_function(&mut self.module, func, ctx);
-         Ok(())
+ # Uncomment to use an unreleased version of cranelift
+ #[patch.crates-io]
 --- a/src/base.rs
 +++ b/src/base.rs
 @@ -240,7 +240,7 @@
@@ -43,6 +19,53 @@
              crate::pretty_clif::write_ir_file(
                  output_filenames,
                  &format!("{}.vcode", codegened_func.symbol_name),
+--- a/src/debuginfo/emit.rs
++++ b/src/debuginfo/emit.rs
+@@ -9,7 +9,7 @@
+ use super::DebugContext;
+ use super::object::WriteDebugInfo;
+ 
+-pub(super) fn address_for_func(func_id: FuncId) -> Address {
++pub(crate) fn address_for_func(func_id: FuncId) -> Address {
+     let symbol = func_id.as_u32();
+     assert!(symbol & 1 << 31 == 0);
+     Address::Symbol { symbol: symbol as usize, addend: 0 }
+--- a/src/debuginfo/line_info.rs
++++ b/src/debuginfo/line_info.rs
+@@ -166,7 +166,20 @@
+ 
+         let mut func_end = 0;
+ 
+-        let mcr = context.compiled_code().unwrap();
++        let Some(mcr) = context.compiled_code() else {
++            let lines = crate::rattle::latest_lines();
++            for (start, loc) in lines.starts {
++                debug_context.dwarf.unit.line_program.row().address_offset = u64::from(start);
++                let source_loc = if loc.is_default() {
++                    self.function_source_loc
++                } else {
++                    self.source_loc_set[loc.bits() as usize]
++                };
++                create_row_for_span(debug_context, source_loc);
++            }
++            debug_context.dwarf.unit.line_program.end_sequence(u64::from(lines.size));
++            return lines.size;
++        };
+         for &MachSrcLoc { start, end, loc } in mcr.buffer.get_srclocs_sorted() {
+             debug_context.dwarf.unit.line_program.row().address_offset = u64::from(start);
+             if !loc.is_default() {
+--- a/src/debuginfo/mod.rs
++++ b/src/debuginfo/mod.rs
+@@ -28,7 +28,8 @@
+ pub(crate) use self::emit::{DebugReloc, DebugRelocName};
+ pub(crate) use self::types::TypeDebugContext;
+ pub(crate) use self::unwind::{EXCEPTION_HANDLER_CATCH, EXCEPTION_HANDLER_CLEANUP, UnwindContext};
+-use crate::debuginfo::emit::{address_for_data, address_for_func};
++use crate::debuginfo::emit::address_for_data;
++pub(crate) use crate::debuginfo::emit::address_for_func;
+ use crate::prelude::*;
+ 
+ pub(crate) fn producer(sess: &Session) -> String {
 --- a/src/debuginfo/unwind.rs
 +++ b/src/debuginfo/unwind.rs
 @@ -5,7 +5,7 @@
@@ -256,53 +279,6 @@
      pub(crate) fn emit(self, product: &mut ObjectProduct) {
          let mut eh_frame = EhFrame::from(super::emit::WriterRelocate::new(self.endian));
          self.frame_table.write_eh_frame(&mut eh_frame).unwrap();
---- a/src/debuginfo/emit.rs
-+++ b/src/debuginfo/emit.rs
-@@ -9,7 +9,7 @@
- use super::DebugContext;
- use super::object::WriteDebugInfo;
- 
--pub(super) fn address_for_func(func_id: FuncId) -> Address {
-+pub(crate) fn address_for_func(func_id: FuncId) -> Address {
-     let symbol = func_id.as_u32();
-     assert!(symbol & 1 << 31 == 0);
-     Address::Symbol { symbol: symbol as usize, addend: 0 }
---- a/src/debuginfo/line_info.rs
-+++ b/src/debuginfo/line_info.rs
-@@ -166,7 +166,20 @@
- 
-         let mut func_end = 0;
- 
--        let mcr = context.compiled_code().unwrap();
-+        let Some(mcr) = context.compiled_code() else {
-+            let lines = crate::rattle::latest_lines();
-+            for (start, loc) in lines.starts {
-+                debug_context.dwarf.unit.line_program.row().address_offset = u64::from(start);
-+                let source_loc = if loc.is_default() {
-+                    self.function_source_loc
-+                } else {
-+                    self.source_loc_set[loc.bits() as usize]
-+                };
-+                create_row_for_span(debug_context, source_loc);
-+            }
-+            debug_context.dwarf.unit.line_program.end_sequence(u64::from(lines.size));
-+            return lines.size;
-+        };
-         for &MachSrcLoc { start, end, loc } in mcr.buffer.get_srclocs_sorted() {
-             debug_context.dwarf.unit.line_program.row().address_offset = u64::from(start);
-             if !loc.is_default() {
---- a/src/debuginfo/mod.rs
-+++ b/src/debuginfo/mod.rs
-@@ -28,7 +28,8 @@
- pub(crate) use self::emit::{DebugReloc, DebugRelocName};
- pub(crate) use self::types::TypeDebugContext;
- pub(crate) use self::unwind::{EXCEPTION_HANDLER_CATCH, EXCEPTION_HANDLER_CLEANUP, UnwindContext};
--use crate::debuginfo::emit::{address_for_data, address_for_func};
-+use crate::debuginfo::emit::address_for_data;
-+pub(crate) use crate::debuginfo::emit::address_for_func;
- use crate::prelude::*;
- 
- pub(crate) fn producer(sess: &Session) -> String {
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -73,6 +73,7 @@
@@ -313,13 +289,77 @@
  mod toolchain;
  mod unsize;
  mod unwind_module;
---- a/Cargo.toml
-+++ b/Cargo.toml
-@@ -21,6 +21,7 @@
- indexmap = "2.0.0"
- libloading = { version = "0.9.0", optional = true }
- smallvec = "1.8.1"
-+rattle-clif = { path = "../../../clif" }
+--- a/src/unwind_module.rs
++++ b/src/unwind_module.rs
+@@ -9,17 +9,19 @@
+ use cranelift_object::{ObjectModule, ObjectProduct};
  
- # Uncomment to use an unreleased version of cranelift
- #[patch.crates-io]
+ use crate::UnwindContext;
++use crate::rattle::Rattle;
+ 
+ /// A wrapper around a [Module] which adds any defined function to the [UnwindContext].
+ pub(crate) struct UnwindModule<T> {
+     pub(crate) module: T,
+     unwind_context: UnwindContext,
++    rattle: Rattle,
+ }
+ 
+ impl<T: Module> UnwindModule<T> {
+     pub(crate) fn new(mut module: T, pic_eh_frame: bool) -> Self {
+         let unwind_context = UnwindContext::new(&mut module, pic_eh_frame);
+-        UnwindModule { module, unwind_context }
++        UnwindModule { module, unwind_context, rattle: Rattle::default() }
+     }
+ }
+ 
+@@ -40,6 +42,12 @@
+     }
+ }
+ 
++/// LLVM takes a name that starts with this byte as it is, without the byte (`Mangler.cpp`), and
++/// crates rely on that in `link_name`.
++fn plain(name: &str) -> &str {
++    name.strip_prefix('\u{1}').unwrap_or(name)
++}
++
+ impl<T: Module> Module for UnwindModule<T> {
+     fn isa(&self) -> &dyn TargetIsa {
+         self.module.isa()
+@@ -50,7 +58,7 @@
+     }
+ 
+     fn get_name(&self, name: &str) -> Option<FuncOrDataId> {
+-        self.module.get_name(name)
++        self.module.get_name(plain(name))
+     }
+ 
+     fn target_config(&self) -> TargetFrontendConfig {
+@@ -63,7 +71,7 @@
+         linkage: Linkage,
+         signature: &Signature,
+     ) -> ModuleResult<FuncId> {
+-        self.module.declare_function(name, linkage, signature)
++        self.module.declare_function(plain(name), linkage, signature)
+     }
+ 
+     fn declare_anonymous_function(&mut self, signature: &Signature) -> ModuleResult<FuncId> {
+@@ -77,7 +85,7 @@
+         writable: bool,
+         tls: bool,
+     ) -> ModuleResult<DataId> {
+-        self.module.declare_data(name, linkage, writable, tls)
++        self.module.declare_data(plain(name), linkage, writable, tls)
+     }
+ 
+     fn declare_anonymous_data(&mut self, writable: bool, tls: bool) -> ModuleResult<DataId> {
+@@ -90,6 +98,10 @@
+         ctx: &mut Context,
+         ctrl_plane: &mut ControlPlane,
+     ) -> ModuleResult<()> {
++        if let Some((entry, sites)) = self.rattle.define(&mut self.module, func, &ctx.func)? {
++            self.unwind_context.add_entry(&mut self.module, entry, sites);
++            return Ok(());
++        }
+         self.module.define_function_with_control_plane(func, ctx, ctrl_plane)?;
+         self.unwind_context.add_function(&mut self.module, func, ctx);
+         Ok(())
