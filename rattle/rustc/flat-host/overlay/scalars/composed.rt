@@ -1,0 +1,53 @@
+//===-- TargetLowering.cpp - Implement the TargetLowering class -----------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// Modified by Anthropic, 2026-12-14
+// Modified by Helix Aero, 2026-12-24
+
+use super::counts::count;
+use crate::builder::Builder;
+use crate::fold;
+use crate::fold::arithmetic::{alu, shift_by};
+use flat_ir::*;
+
+pub fn high(b: &mut Builder, left: Value, right: Value) -> Value
+{
+    b.push(op(Kind::MultiplyHigh, 8, 0, 8, left, right))
+}
+
+pub fn exchange(b: &mut Builder, width: u8, bits: u8, value: Value) -> Value
+{
+    if bits >= 8 * width {
+        return value;
+    }
+    let mask = fold::constant(b, extended(low_groups(bits), width, false));
+    let lowered = shift_by(b, SHR, 8, value, bits);
+    let low = alu(b, AND, 8, lowered, mask);
+    let kept = alu(b, AND, 8, value, mask);
+    let high = shift_by(b, SHL, 8, kept, bits);
+    alu(b, OR, 8, low, high)
+}
+
+pub fn turn(b: &mut Builder, width: u8, value: Value) -> Value
+{
+    if width >= 4 {
+        count(b, SWAP_BYTES, width, value)
+    } else {
+        exchange(b, width, 8, value)
+    }
+}
+
+/// The lower group of each pair.
+pub fn low_groups(bits: u8) -> u64
+{
+    match bits {
+        1 => 0x5555_5555_5555_5555,
+        2 => 0x3333_3333_3333_3333,
+        4 => 0x0F0F_0F0F_0F0F_0F0F,
+        _ => 0x00FF_00FF_00FF_00FF,
+    }
+}

@@ -1,0 +1,113 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Modified by Helix Aero, 2026-12-24
+
+//! The frame, and the ways out of a function, as the System V convention has them.
+//!
+//! There is no stack limit in a register. A large frame touches each of its pages in order, so
+//! that the guard page below the stack catches an overflow.
+
+use crate::emit::moves::{before_call, make_moves};
+use crate::emit::{Emitter, landing, places, symbol};
+use crate::encode::{Encoder, control, direct, memory, words};
+use flat_ir::*;
+
+#[derive(Clone, Copy)]
+pub struct Frame {
+    /// Below the saved registers.
+    pub size: u32,
+}
+
+pub const NO_FRAME: Frame = Frame { size: 0 };
+
+const PAGE: u32 = 4096;
+
+/// The bytes that the saved registers take.
+#[inline(always)]
+pub fn pushed(used: u32) -> u32 {
+    8 * (has(used, 3) as u32 + has(used, 5) as u32 + has(used, 12) as u32 + has(used, 13) as u32)
+}
+
+pub fn prologue(e: &mut Emitter<'_>) {
+    let used = e.a.used;
+    save(e.out, used, 3);
+    save(e.out, used, 5);
+    save(e.out, used, 12);
+    save(e.out, used, 13);
+    if !is_framed(e) {
+        return;
+    }
+
+    let above = pushed(used) + 8;
+    let size = (e.a.frame_size + above + 15) / 16 * 16 - above;
+    e.frame = Frame { size };
+    touch_pages(e.out, size);
+    move_rsp(e.out, SUB, size);
+}
+
+fn touch_pages(out: &mut Encoder, size: u32) {
+    for page in 1..size / PAGE + 1 {
+        let below = memory(RSP, (page * PAGE).wrapping_neg());
+        places::store(out, below, 8, crate::emit::Place::Register(RAX), RAX);
+    }
+}
+
+/// A call or a return. A call for good is a trap, since there is no runtime.
+#[inline(always)]
+pub fn leave(e: &mut Emitter<'_>, op: Op, position: u32) {
+    if op.kind == Kind::Call && op.x == FOR_GOOD {
+        return control::trap(e.out);
+    }
+    before_call(e, op, position);
+    make_moves(e.out, e.moves);
+    if op.kind == Kind::Call {
+        call(e, op);
+        landing::returns(e, op, position);
+    } else {
+        epilogue(e);
+    }
+}
+
+fn epilogue(e: &mut Emitter<'_>) {
+    let used = e.a.used;
+    move_rsp(e.out, ADD, e.frame.size);
+    restore(e.out, used, 13);
+    restore(e.out, used, 12);
+    restore(e.out, used, 5);
+    restore(e.out, used, 3);
+    control::ret(e.out);
+}
+
+/// The arguments are in place.
+#[inline(always)]
+fn call(e: &mut Emitter<'_>, op: Op) {
+    if op.x == BY_POINTER {
+        return control::call_pointer(e.out);
+    }
+    control::call_symbol(e.out, symbol(e.b, op.c));
+}
+
+#[inline(always)]
+fn save(out: &mut Encoder, used: u32, own: u8) {
+    if has(used, own as u32) {
+        control::push(out, own);
+    }
+}
+
+#[inline(always)]
+fn restore(out: &mut Encoder, used: u32, own: u8) {
+    if has(used, own as u32) {
+        control::pop(out, own);
+    }
+}
+
+fn move_rsp(out: &mut Encoder, operator: u8, bytes: u32) {
+    if bytes > 0 {
+        words::immediate(out, operator, 8, direct(RSP), bytes as u64);
+    }
+}
+
+#[inline(always)]
+fn is_framed(e: &Emitter<'_>) -> bool {
+    (e.a.frame_size != 0) | (e.a.calls.len() > 0)
+}

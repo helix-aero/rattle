@@ -1,0 +1,19 @@
+[package]
+name = "rattle-clif"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Compiles Cranelift's IR with Rattle's flat code generator"
+
+[dependencies]
+rattle-flat = { path = "../flat-host" }
+cranelift-codegen = { version = "=0.135.0", default-features = false, features = ["std", "x86", "unwind"] }
+
+[dev-dependencies]
+cranelift-codegen = { version = "=0.135.0", default-features = false, features = ["std", "x86", "unwind", "all-arch"] }
+cranelift-reader = "=0.135.0"
+
+[workspace]
+
+[profile.test]
+opt-level = 1

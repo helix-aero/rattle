@@ -1,0 +1,141 @@
+// Copyright 2026 Helix Aero
+// SPDX-License-Identifier: Apache-2.0
+
+//! The root of the flat backend, without its readers of MIR.
+
+pub mod allocate;
+pub mod builder;
+mod cells;
+pub mod data;
+mod dispatch;
+pub mod emit;
+pub mod encode;
+pub mod fold;
+mod improve;
+mod promote;
+pub mod scalars;
+mod sweep;
+mod table;
+
+use emit::landing;
+use flat_ir::NONE;
+use table::Table;
+
+/// What one thread reuses from function to function.
+pub struct Backend {
+    /// The caller fills it, and then calls `finish`.
+    pub b: builder::Builder,
+    promoter: promote::Promoter,
+    recaller: improve::recall::Recaller,
+    steering: improve::Steering,
+    dispatcher: dispatch::Dispatcher,
+    sweeper: sweep::Sweeper,
+    allocator: allocate::Allocator,
+    encoder: encode::Encoder,
+    moves: Table<(u8, emit::Place)>,
+    pub landing: landing::Landing,
+}
+
+/// Why a function has no code.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Refusal {
+    /// What gave up.
+    TooLarge(&'static str),
+    FrameTooLarge,
+    /// The pads need another form of the function than the passes gave it.
+    Unwinding,
+    /// An object of more than 16 bytes of alignment has to be padded. The caller does that if
+    /// it starts again.
+    NeedsPadding,
+}
+
+/// The frame, for unwinding.
+#[derive(Clone, Copy, Debug)]
+pub struct Shape {
+    /// Of `rbx`, `rbp`, `r12` and `r13`, those that the function pushes, in that order. Bit
+    /// numbers are x86's register numbers.
+    pub pushed: u32,
+    /// Below them.
+    pub size: u32,
+}
+
+impl Backend {
+    pub fn new() -> Backend {
+        Backend {
+            b: builder::Builder::new(),
+            promoter: promote::Promoter::new(),
+            recaller: improve::recall::Recaller::new(),
+            steering: improve::Steering::new(),
+            dispatcher: dispatch::Dispatcher::new(),
+            sweeper: sweep::Sweeper::new(),
+            allocator: allocate::Allocator::new(),
+            encoder: encode::Encoder::new(),
+            moves: Table::new(),
+            landing: landing::Landing::new(),
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.b.clear();
+        self.landing.clear();
+        self.landing.slot = NONE;
+        self.allocator.needs_padding = false;
+    }
+
+    /// Compiles what the builder holds.
+    pub fn finish(&mut self) -> Result<(object::Code, Shape), Refusal> {
+        if !self.b.is_small() {
+            return Err(Refusal::TooLarge("the builder"));
+        }
+        if !self.promoter.run(&mut self.b, 3, true) {
+            return Err(Refusal::TooLarge("the promoter"));
+        }
+        self.b.forget_links();
+        self.recaller.recall(&mut self.b);
+        if !self.steering.run(&mut self.promoter, &mut self.b) {
+            return Err(Refusal::TooLarge("the steering"));
+        }
+        self.dispatcher.run(&mut self.b);
+        if !self.sweeper.run(&mut self.b) {
+            return Err(Refusal::TooLarge("the sweeper"));
+        }
+        if !self.allocator.run(&self.b, &mut self.sweeper) {
+            return Err(if self.allocator.needs_padding {
+                Refusal::NeedsPadding
+            } else {
+                Refusal::TooLarge("the allocator")
+            });
+        }
+        if self.allocator.frame_size > limits::MAX_FLAT_FRAME_BYTES {
+            return Err(Refusal::FrameTooLarge);
+        }
+        if self.landing.slot != NONE && !landing::is_plain(&self.b) {
+            return Err(Refusal::Unwinding);
+        }
+
+        self.encoder.clear();
+        let count = self.b.position();
+        let mut emitter = emit::Emitter {
+            b: &self.b,
+            s: &self.sweeper,
+            a: &self.allocator,
+            out: &mut self.encoder,
+            moves: &mut self.moves,
+            count,
+            frame: emit::frame::NO_FRAME,
+            landing: &mut self.landing,
+            oldest: 0,
+        };
+        emitter.run();
+        let size = emitter.frame.size;
+        let written = emitter.out.finish();
+        if self.landing.is_broken {
+            return Err(Refusal::Unwinding);
+        }
+        let pushed = self.allocator.used & allocate::KEPT_WORDS;
+        match written {
+            Some(code) => Ok((code, Shape { pushed, size })),
+            None => Err(Refusal::TooLarge("the encoder")),
+        }
+    }
+}

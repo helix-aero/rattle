@@ -1,0 +1,18 @@
+// Copyright 2026 Helix Aero
+// SPDX-License-Identifier: Apache-2.0
+
+//! Rattle's recipes for operators that x86 has no single instruction for.
+
+pub mod clamping;
+pub mod comparing;
+pub mod composed;
+pub mod counts;
+pub mod floats;
+pub mod long;
+pub mod steps;
+
+use crate::data::{Form, Type};
+
+pub fn is_large(ty: Type) -> bool {
+    matches!(ty.form, Form::Unsigned) && ty.size == 8
+}

@@ -1,0 +1,6 @@
+// Copyright 2026 Helix Aero
+// SPDX-License-Identifier: Apache-2.0
+
+//! The one item that the passes take from the reader of MIR.
+
+pub const LONGEST_UNROLLED: u32 = 256;

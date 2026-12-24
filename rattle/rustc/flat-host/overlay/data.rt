@@ -1,0 +1,33 @@
+// Copyright 2026 Helix Aero
+// SPDX-License-Identifier: Apache-2.0
+
+pub mod memory;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    Unsigned,
+    Signed,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Type {
+    pub form: Form,
+    pub size: u32,
+}
+
+pub const WORD: Type = Type {
+    form: Form::Unsigned,
+    size: 8,
+};
+
+impl Type {
+    #[inline(always)]
+    pub fn is_signed(self) -> bool {
+        matches!(self.form, Form::Signed)
+    }
+
+    #[inline(always)]
+    pub fn width(self) -> u8 {
+        self.size as u8
+    }
+}

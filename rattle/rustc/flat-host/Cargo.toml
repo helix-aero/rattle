@@ -1,0 +1,11 @@
+[package]
+name = "rattle-flat"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Rattle's flat code generator as a Rust library, translated from its .rt sources at build time"
+build = "build/main.rs"
+
+[lib]
+doctest = false

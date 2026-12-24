@@ -1,0 +1,142 @@
+//===-- X86ISelLowering.cpp - X86 DAG Lowering Implementation -------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// Modified by Anthropic, 2026-12-14
+// Modified by Helix Aero, 2026-12-24
+//! The operators on floats.
+use crate::builder::Builder;
+use crate::fold::arithmetic::{alu, shift, shift_by};
+use crate::fold::bytes::{compare, to_float, to_word};
+use crate::scalars::clamping::pick;
+use crate::fold;
+use flat_ir::*;
+// These are x86's opcodes.
+pub const SQUARE_ROOT: u8 = 0x51;
+pub const SUM: u8 = 0x58;
+pub const PRODUCT: u8 = 0x59;
+const OTHER_FORMAT: u8 = 0x5A;
+pub const DIFFERENCE: u8 = 0x5C;
+const QUOTIENT: u8 = 0x5E;
+/// By a power of two, it is the product with the inverse, which rounds the same number.
+pub fn quotient(b: &mut Builder, width: u8, left: Value, right: Value) -> Value
+{
+    let Some(inverse) = inverse(b, width, right) else {
+        return arithmetic(b, QUOTIENT, width, left, right);
+    };
+    let bits = fold::constant(b, inverse);
+    let factor = to_float(b, bits, width);
+    arithmetic(b, PRODUCT, width, left, factor)
+}
+fn inverse(b: &Builder, width: u8, value: Value) -> Option<u64>
+{
+    let source = b.at(value);
+    if source.kind != Kind::ToFloat || source.width != width {
+        return None;
+    }
+    let bits = fold::bits(b, source.a)?;
+    // `unit` is the lowest bit of the exponent's field, and the two fields add up to `both`.
+    let (unit, both) = if width == 4 {
+        (1 << 23, 254)
+    } else {
+        (1 << 52, 2046)
+    };
+    let field = bits / unit;
+    if bits % unit == 0 && 0 < field && field < both {
+        Some((both - field) * unit)
+    } else {
+        None
+    }
+}
+/// The second if the test says so, or if the first is a NaN.
+pub fn either(b: &mut Builder, width: u8, test: Value, left: Value, right: Value) -> Value
+{
+    let is_nan = compare(b, PARITY, width, left, left);
+    let takes = alu(b, OR, 4, test, is_nan);
+    let first = to_word(b, left, width);
+    let second = to_word(b, right, width);
+    let word = pick(b, takes, second, first);
+    to_float(b, word, width)
+}
+pub fn on_bits(b: &mut Builder, operator: u8, width: u8, value: Value, bits: u64) -> Value
+{
+    let word = to_word(b, value, width);
+    let bits = fold::constant(b, bits);
+    let word = alu(b, operator, 8, word, bits);
+    to_float(b, word, width)
+}
+pub fn function(b: &mut Builder, code: u8, width: u8, value: Value) -> Value
+{
+    b.push(op(Kind::FloatUnary, width, code, FLOAT, value, ANY))
+}
+pub fn copy_sign(b: &mut Builder, width: u8, value: Value, sign: Value) -> Value
+{
+    let size = masked(b, width, value, sign_bit(width) - 1);
+    let sign = masked(b, width, sign, sign_bit(width));
+    let word = alu(b, OR, 8, size, sign);
+    to_float(b, word, width)
+}
+/// These bits of a float, as a word.
+fn masked(b: &mut Builder, width: u8, value: Value, bits: u64) -> Value
+{
+    let word = to_word(b, value, width);
+    let bits = fold::constant(b, bits);
+    alu(b, AND, 8, word, bits)
+}
+pub fn sign_bit(width: u8) -> u64
+{
+    if width == 4 { 1 << 31 } else { 1 << 63 }
+}
+fn two_to_the_63(width: u8) -> u64
+{
+    if width == 8 {
+        0x43E0_0000_0000_0000
+    } else {
+        0x5F00_0000
+    }
+}
+pub fn arithmetic(b: &mut Builder, opcode: u8, width: u8, left: Value, right: Value) -> Value
+{
+    b.push(op(Kind::FloatBinary, width, opcode, FLOAT, left, right))
+}
+/// From a float of this width.
+pub fn other_format(b: &mut Builder, width: u8, value: Value) -> Value
+{
+    b.push(op(Kind::FloatUnary, width, OTHER_FORMAT, FLOAT, value, ANY))
+}
+pub fn signed_to_float(b: &mut Builder, width: u8, value: Value) -> Value
+{
+    b.push(op(Kind::IntToFloat, width, 0, FLOAT, value, ANY))
+}
+pub fn float_to_signed(b: &mut Builder, width: u8, value: Value) -> Value
+{
+    b.push(op(Kind::FloatToInt, width, 0, 8, value, ANY))
+}
+/// From 2^63 on, this converts half of it, keeping the lowest bit, and doubles that.
+pub fn large_to_float(b: &mut Builder, width: u8, value: Value) -> Value
+{
+    let is_large = shift_by(b, SHR, 8, value, 63);
+    let half = shift(b, SHR, 8, value, is_large);
+    let lowest = alu(b, AND, 8, value, is_large);
+    let one = fold::constant(b, 1);
+    let part = alu(b, OR, 8, half, lowest);
+    let factor = alu(b, ADD, 4, is_large, one);
+    let part = signed_to_float(b, width, part);
+    let factor = signed_to_float(b, width, factor);
+    arithmetic(b, PRODUCT, width, part, factor)
+}
+/// From 2^63 on, the signed conversion gives just the top bit, and the rest is converted apart.
+pub fn float_to_large(b: &mut Builder, width: u8, value: Value) -> Value
+{
+    let top = fold::constant(b, two_to_the_63(width));
+    let top = to_float(b, top, width);
+    let rest = arithmetic(b, DIFFERENCE, width, value, top);
+    let whole = float_to_signed(b, width, value);
+    let rest = float_to_signed(b, width, rest);
+    let is_large = shift_by(b, SAR, 8, whole, 63);
+    let rest = alu(b, AND, 8, rest, is_large);
+    alu(b, OR, 8, whole, rest)
+}

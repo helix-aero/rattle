@@ -1,0 +1,197 @@
+// Copyright 2026 Helix Aero
+// SPDX-License-Identifier: Apache-2.0
+
+//! Calls that unwind.
+//!
+//! A program tests an `Incoming` word of `UNWOUND` right after the call, and branches to its
+//! cleanup if it isn't zero. The unwinder enters a pad instead, so that test has no code.
+
+use crate::emit::Emitter;
+use crate::emit::frame::NO_FRAME;
+use crate::emit::moves;
+use crate::emit::places;
+use crate::encode::{ALWAYS, control, memory};
+use crate::table::Table;
+use flat_ir::*;
+use object::Symbol;
+
+/// In place of a register, in the `Incoming` that says whether the call has unwound.
+pub const UNWOUND: u8 = 14;
+
+#[derive(Clone, Copy)]
+pub struct Site {
+    pub position: u32,
+    /// What the program put above the lowest two bits of the call's `d`.
+    pub source: u32,
+    /// Its pad's number, or `NONE`.
+    pub pad: u32,
+}
+
+#[derive(Clone, Copy)]
+struct Pad {
+    call: u32,
+    label: Label,
+    first: u32,
+    end: u32,
+}
+
+pub struct Landing {
+    pub sites: Table<Site>,
+    pads: Table<Pad>,
+    /// Registers, and the slots that they are loaded from.
+    reloads: Table<(u8, u32)>,
+    /// The object for the exception's address, or `NONE`.
+    pub slot: Object,
+    is_pending: bool,
+    pub is_broken: bool,
+}
+
+impl Landing {
+    pub fn new() -> Landing {
+        Landing {
+            sites: Table::new(),
+            pads: Table::new(),
+            reloads: Table::new(),
+            slot: NONE,
+            is_pending: false,
+            is_broken: false,
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.sites.clear();
+        self.pads.clear();
+        self.reloads.clear();
+        self.is_pending = false;
+        self.is_broken = false;
+    }
+
+    pub fn meet(&mut self) {
+        self.is_pending = true;
+    }
+
+    #[inline(always)]
+    pub fn is_pending(&self) -> bool {
+        self.is_pending
+    }
+}
+
+pub fn returns(e: &mut Emitter<'_>, op: Op, position: u32) {
+    let site = e.landing.sites.len();
+    e.landing.sites.push(Site {
+        position,
+        source: op.d >> 2,
+        pad: NONE,
+    });
+    e.out.mark(Symbol::Site(site));
+}
+
+/// Takes the first operation after a call and its words. Says whether the next one is reached.
+pub fn leave(e: &mut Emitter<'_>, op: Op, call: u32) -> bool {
+    e.landing.is_pending = false;
+    let sites = e.landing.sites.len();
+    let is_ours = call != 0 && sites > 0 && e.landing.sites.item(sites - 1).position == call;
+    if !is_ours {
+        e.landing.is_broken = true;
+        return true;
+    }
+    match op.kind {
+        Kind::Jump => {
+            land(e, call, op.c);
+            control::trap(e.out);
+            false
+        }
+        Kind::Branch if op.x == NOT_EQUAL => {
+            land(e, call, op.c);
+            true
+        }
+        Kind::Branch if op.x == EQUAL => {
+            let next = e.b.targets.len() + e.count + e.landing.pads.len() + 1;
+            e.out.jump(ALWAYS, op.c);
+            land(e, call, next);
+            e.out.bind(next);
+            true
+        }
+        _ => {
+            e.landing.is_broken = true;
+            true
+        }
+    }
+}
+
+fn land(e: &mut Emitter<'_>, call: u32, label: Label) {
+    let first = e.landing.reloads.len();
+    for index in 0..e.a.reloaded.len() {
+        let (own, start) = e.a.reloaded.item(index);
+        let life = places::life(e, own);
+        if start >= call {
+            break;
+        } else if call < life.end && life.register != crate::sweep::NO_REGISTER {
+            let slot = e.a.sources.item(index);
+            e.landing.reloads.push((life.register, slot));
+        }
+    }
+    let end = e.landing.reloads.len();
+    let pad = e.landing.pads.len();
+    e.landing.pads.push(Pad {
+        call,
+        label,
+        first,
+        end,
+    });
+    let site = e.landing.sites.len() - 1;
+    let old = e.landing.sites.item(site);
+    e.landing.sites.put(site, Site { pad, ..old });
+    e.out.expect(label);
+}
+
+/// Writes the pads, behind the rest of the function.
+pub fn write_pads(e: &mut Emitter<'_>) {
+    e.landing.is_broken |= e.landing.is_pending;
+    for index in 0..e.landing.pads.len() {
+        let pad = e.landing.pads.item(index);
+        e.out.mark(Symbol::Pad(index));
+        keep_exception(e);
+        for at in pad.first..pad.end {
+            let (register, slot) = e.landing.reloads.item(at);
+            moves::reload(e.out, register, slot);
+        }
+        e.out.jump(ALWAYS, pad.label);
+    }
+}
+
+/// The unwinder leaves the exception's address in `rax`.
+fn keep_exception(e: &mut Emitter<'_>) {
+    if e.landing.slot == NONE {
+        return;
+    }
+    let offset = e.a.offsets.item(e.landing.slot);
+    if offset != NONE {
+        places::store(
+            e.out,
+            memory(RSP, offset),
+            8,
+            crate::emit::Place::Register(RAX),
+            RAX,
+        );
+    }
+}
+
+/// Whether each word of `UNWOUND` is only used by branches, as the emitter needs.
+pub fn is_plain(b: &crate::builder::Builder) -> bool {
+    for position in 0..b.ops.len() {
+        let op = b.ops.item(position);
+        if op.kind == Kind::Branch || (op.kind as u8) < Kind::Symbol as u8 {
+            continue;
+        }
+        if is_flag(b, op.a) || is_flag(b, op.b) || has_third(op.kind) && is_flag(b, op.c) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_flag(b: &crate::builder::Builder, value: Value) -> bool {
+    let op = b.ops.item_if_any(value, NOTHING);
+    op.kind == Kind::Incoming && op.x == UNWOUND
+}
