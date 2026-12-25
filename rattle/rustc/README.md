@@ -1,0 +1,65 @@
+# Rattle's code generator for rustc
+
+This folder makes `rustc` compile ordinary Rust with Rattle's quick code generator. The Rust source stays as it is: rustc still parses, checks and expands it, with its macros, build scripts and crates, and Rattle writes the x86-64 code in place of LLVM.
+
+```sh
+rustup component add rustc-dev llvm-tools rust-src
+rustc/codegen/build.sh          # writes rustc/codegen/target/librustc_codegen_rattle.so
+RUSTC_WRAPPER=$PWD/rustc/codegen/rustc-rattle cargo build
+```
+
+`build.sh` uses the stable toolchain, or the one that `RATTLE_TOOLCHAIN` names. The backend only works with the toolchain that it was built with.
+
+## How it works
+
+| Step | Code | From |
+|---|---|---|
+| Rust to MIR | rustc | the toolchain |
+| MIR to Cranelift's IR, data, debug information | `rustc_codegen_cranelift` | the toolchain's `rustc-dev`, with [`hook.patch`](codegen/hook.patch) and [`rattle.rs`](codegen/rattle.rs) |
+| Cranelift's IR to Rattle's flat operations | [`clif`](clif) | this folder |
+| Flat operations to machine code | [the quick backend](../compiler/backend/codegen/quick/README.md) | Rattle, through [`flat-host`](flat-host) |
+
+`flat-host` translates the quick backend's `.rt` files to Rust when it is built. It leaves out the contracts and the ghost code, which have no effect at run time. [`edits.rs`](flat-host/build/edits.rs) lists each place where the host changes one of these files, and [`overlay`](flat-host/overlay) holds the files that it replaces: Rust needs landing pads, thread locals, atomics, vectors and calls through the System V calling convention, and Rattle's own programs don't.
+
+Rattle gets each function first. Cranelift compiles the few that Rattle refuses, so every program compiles.
+
+## What is proven
+
+The proofs in this repository are about Rattle's compiler, and they don't cover a program that is compiled here.
+
+| | |
+|---|---|
+| Proven, for Rattle's own use | the quick backend's passes, before the edits and the overlay |
+| Tested only | the translation to Rust, the edits, the overlay, `clif`, and the hook |
+| Trusted | rustc, `rustc_codegen_cranelift`, the linker |
+
+## Limits
+
+- Only x86-64 Linux with ELF works. On other targets every function goes to Cranelift.
+- The code needs a processor with AVX2, BMI1, BMI2, FMA, LZCNT and POPCNT.
+- There is no optimization: the backend is for debug builds, and `opt-level` changes nothing in what Rattle writes.
+- Cranelift compiles functions with 16-bit or 128-bit floats, 128-bit atomics, vectors that aren't 128 bits long, and some vector instructions.
+- Every atomic operation is sequentially consistent, which is stronger than what the source asks for.
+- A line in the debug information covers the code up to the end of a call. Backtraces are exact, and stepping through a function is coarse.
+
+## Finding a problem
+
+| Variable | Effect |
+|---|---|
+| `RATTLE_CODEGEN=off` | leaves every function to Cranelift |
+| `RATTLE_CODEGEN=only` | stops at the first function that Rattle can't compile |
+| `RATTLE_SYMBOLS=0101` | gives Rattle only the functions whose symbol has a hash that ends in these bits, to find a miscompiled function by halves |
+| `RATTLE_REPORT=file` | adds the count of functions for each module, and the reason for each one that Cranelift got |
+| `RATTLE_DUMP=folder` | writes the Cranelift IR of those functions, which `cargo run --example compile` in `clif` reads |
+
+Cargo doesn't know about these variables or about a new build of the backend, so use an empty target folder after a change.
+
+## Testing
+
+```sh
+cd clif
+cargo test                                             # each operator, and random programs, against Cranelift
+RATTLE_CASES=60000 RATTLE_SEED=7 cargo test --release  # more programs
+```
+
+To change the hook, edit `codegen/target/source` and run `codegen/update-patch.sh`.

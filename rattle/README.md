@@ -26,6 +26,10 @@ Rattle only supports x86-64 Linux. The language and standard library are [incomp
 
 A verified program can still abort by running out of stack or heap, and the backend's theorem allows a stack overflow at any call. [The threat model](docs/THREAT_MODEL.md) enumerates the trusted base and lists known holes.
 
+## Compiling Rust with rustc
+
+[`rustc/`](rustc/README.md) plugs Rattle's quick code generator into rustc, for debug builds of ordinary Rust crates. No proof covers these builds.
+
 ## Getting started
 
 You will need x86-64 Linux with AVX2, 16 GiB of memory, about 10 GB of disk, network access, gcc, and [Bazelisk](https://bazel.build/install/bazelisk) installed as `bazel`. [Build the compiler from source](#building-from-source), which takes four to six hours and also needs rustup and 32 GiB of memory, and then run the following from this folder.

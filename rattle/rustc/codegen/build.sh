@@ -30,5 +30,7 @@ done
 
 RUSTC_BOOTSTRAP=1 CARGO_TARGET_DIR=$here/target/build RUSTC_WRAPPER= \
     cargo "+$toolchain" build --release --manifest-path "$work/Cargo.toml" --features unwinding,inline_asm_sym
-cp "$here/target/build/release/librustc_codegen_cranelift.so" "$here/target/librustc_codegen_rattle.so"
-echo "$here/target/librustc_codegen_rattle.so"
+backend=$here/target/librustc_codegen_rattle.so
+cp "$here/target/build/release/librustc_codegen_cranelift.so" "$backend.new"
+mv "$backend.new" "$backend"
+echo "$backend"
