@@ -582,6 +582,65 @@
          std::mem::drop(stdin);
          let status = child.wait().expect("Failed to wait for `as`.");
          if !status.success() {
+--- a/src/inline_asm.rs
++++ b/src/inline_asm.rs
+@@ -478,6 +478,16 @@
+                 }
+             }
+ 
++            // The list has these registers for their upper halves, but Windows wants the lower ones
++            // back.
++            if self.tcx.sess.target.is_like_windows
++                && let InlineAsmReg::X86(reg) = reg
++                && let Some(index) = reg.name().get(1..).and_then(|name| name.strip_prefix("mm"))
++                && matches!(index.parse(), Ok(6..=15))
++            {
++                need_save = true;
++            }
++
+             if need_save {
+                 slots_clobber[i] = Some(new_slot(reg.reg_class()));
+             }
+@@ -558,7 +568,7 @@
+             generated_asm.push_str(".intel_syntax noprefix\n");
+         }
+ 
+-        Self::prologue(&mut generated_asm, self.arch);
++        Self::prologue(&mut generated_asm, self.arch, self.tcx.sess.target.is_like_windows);
+ 
+         // Save clobbered registers
+         if !self.options.contains(InlineAsmOptions::NORETURN) {
+@@ -713,14 +723,15 @@
+         generated_asm
+     }
+ 
+-    fn prologue(generated_asm: &mut String, arch: InlineAsmArch) {
++    fn prologue(generated_asm: &mut String, arch: InlineAsmArch, is_windows: bool) {
+         match arch {
+             InlineAsmArch::X86_64 => {
+                 generated_asm.push_str("    push rbp\n");
+                 generated_asm.push_str("    mov rbp,rsp\n");
+                 generated_asm.push_str("    push rbx\n"); // rbx is callee saved
+                 // rbx is reserved by LLVM for the "base pointer", so rustc doesn't allow using it
+-                generated_asm.push_str("    mov rbx,rdi\n");
++                let argument = if is_windows { "rcx" } else { "rdi" };
++                writeln!(generated_asm, "    mov rbx,{argument}").unwrap();
+             }
+             InlineAsmArch::AArch64 => {
+                 generated_asm.push_str("    stp fp, lr, [sp, #-32]!\n");
+@@ -893,7 +904,11 @@
+             asm_name,
+             Linkage::Import,
+             &Signature {
+-                call_conv: CallConv::SystemV,
++                call_conv: if fx.tcx.sess.target.is_like_windows {
++                    fx.target_config.default_call_conv
++                } else {
++                    CallConv::SystemV
++                },
+                 params: vec![AbiParam::new(fx.pointer_type)],
+                 returns: vec![],
+             },
 --- a/src/intrinsics/llvm.rs
 +++ b/src/intrinsics/llvm.rs
 @@ -70,6 +70,8 @@

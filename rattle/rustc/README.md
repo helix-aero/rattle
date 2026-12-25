@@ -42,7 +42,7 @@ The proofs in this repository are about Rattle's compiler, and they don't cover 
 
 - x86-64 only, for Linux and for Windows. On other targets every function goes to Cranelift.
 - Windows programs have only run under Wine, so far, and the MSVC ones with a small stand-in for Microsoft's C runtime. A panic is a C++ exception there: each function with cleanup catches it and throws it again ([`msvc.rs`](codegen/msvc.rs)).
-- On Windows, an exception skips the cleanup of the functions that Cranelift compiles.
+- On Windows, an exception skips the cleanup of a function that Cranelift compiles. The planner has none.
 - The code needs a processor with AVX2, BMI1, BMI2, FMA, LZCNT and POPCNT.
 - There is no optimization: the backend is for debug builds.
 - Cranelift compiles functions with 128-bit atomics, arithmetic on vectors that aren't 128 bits long, and some vector instructions.
