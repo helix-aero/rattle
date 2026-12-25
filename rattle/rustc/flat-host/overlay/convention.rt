@@ -1,0 +1,57 @@
+// Copyright 2026 Helix Aero
+// SPDX-License-Identifier: Apache-2.0
+
+//! What the calling convention leaves to a function.
+
+use flat_ir::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Convention {
+    SystemV,
+    /// Microsoft's for x64.
+    Windows,
+}
+
+static IS_WINDOWS: AtomicBool = AtomicBool::new(false);
+
+/// For all threads. It has to come before the first function.
+pub fn set(convention: Convention) {
+    IS_WINDOWS.store(convention == Convention::Windows, Ordering::Relaxed);
+}
+
+#[inline(always)]
+pub fn is_windows() -> bool {
+    IS_WINDOWS.load(Ordering::Relaxed)
+}
+
+pub fn current() -> Convention {
+    if is_windows() { Convention::Windows } else { Convention::SystemV }
+}
+
+/// The registers that a call overwrites, but for the scratch ones.
+#[inline(always)]
+pub fn overwritten(is_float: bool) -> u32 {
+    match (is_windows(), is_float) {
+        (false, false) => 0b0111_1100_0110,
+        (false, true) => 0x3FFF << 16,
+        (true, false) => 0b0111_0000_0110,
+        (true, true) => 0xF << 16,
+    }
+}
+
+#[inline(always)]
+pub fn first_scratch() -> u8 {
+    if is_windows() { XMM0 + 4 } else { XMM14 }
+}
+
+#[inline(always)]
+pub fn second_scratch() -> u8 {
+    if is_windows() { XMM0 + 5 } else { XMM15 }
+}
+
+/// The words below the arguments on the stack that belong to the callee.
+#[inline(always)]
+pub fn shadow_words() -> u32 {
+    if is_windows() { 4 } else { 0 }
+}

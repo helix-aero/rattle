@@ -20,10 +20,10 @@ use std::io::Write as _;
 use std::sync::LazyLock;
 
 use cranelift_codegen::binemit::Reloc;
-use cranelift_codegen::ir::{ExternalName, LibCall};
+use cranelift_codegen::ir::{ExternalName, KnownSymbol, LibCall};
 use cranelift_module::{DataId, ModuleReloc, ModuleRelocTarget, ModuleResult};
 use gimli::write::{CallFrameInstruction, FrameDescriptionEntry};
-use rattle_clif::{Backend, Compiled, How, Target};
+use rattle_clif::{Backend, Compiled, Convention, How, Shape, Target};
 use target_lexicon::{Architecture, BinaryFormat};
 
 use crate::debuginfo::address_for_func;
@@ -57,7 +57,7 @@ static OPTIONS: LazyLock<Options> = LazyLock::new(|| Options {
 });
 
 thread_local! {
-    static BACKEND: RefCell<Backend> = RefCell::new(Backend::new());
+    static BACKEND: RefCell<Option<Backend>> = const { RefCell::new(None) };
     static LINES: RefCell<Lines> = RefCell::new(Lines::default());
 }
 
@@ -71,6 +71,12 @@ pub(crate) struct Lines {
 /// Those of the function that this thread has just compiled.
 pub(crate) fn latest_lines() -> Lines {
     LINES.take()
+}
+
+/// How a function's code changes the stack.
+pub(crate) struct Frame {
+    shape: Shape,
+    pub(crate) size: u32,
 }
 
 /// A call's return offset, with the landing pad and its tag.
@@ -91,12 +97,14 @@ impl Rattle {
         module: &mut dyn Module,
         func_id: FuncId,
         func: &Function,
-    ) -> ModuleResult<Option<(FrameDescriptionEntry, CallSites)>> {
+    ) -> ModuleResult<Option<(Frame, CallSites)>> {
         let triple = module.isa().triple();
-        if OPTIONS.mode == Mode::Off
-            || triple.architecture != Architecture::X86_64
-            || triple.binary_format != BinaryFormat::Elf
-        {
+        let convention = match triple.binary_format {
+            BinaryFormat::Elf => Convention::SystemV,
+            BinaryFormat::Coff => Convention::Windows,
+            _ => return Ok(None),
+        };
+        if OPTIONS.mode == Mode::Off || triple.architecture != Architecture::X86_64 {
             return Ok(None);
         }
         let name = module.declarations().get_function_decl(func_id).linkage_name(func_id);
@@ -104,8 +112,9 @@ impl Rattle {
             return Ok(None);
         }
 
-        let compiled =
-            BACKEND.with_borrow_mut(|backend| rattle_clif::compile(backend, func));
+        let compiled = BACKEND.with_borrow_mut(|backend| {
+            rattle_clif::compile(backend.get_or_insert_with(|| Backend::new(convention)), func)
+        });
         let compiled = match compiled {
             Ok(compiled) => compiled,
             Err(why) => {
@@ -148,7 +157,8 @@ impl Rattle {
 
         LINES.set(lines(&compiled));
         let sites = compiled.sites.iter().map(|site| (site.returns_to, site.pad)).collect();
-        Ok(Some((frame_entry(func_id, &compiled), sites)))
+        let frame = Frame { shape: compiled.frame, size: compiled.bytes.len() as u32 };
+        Ok(Some((frame, sites)))
     }
 
     /// The function that gives the address of this thread's copy.
@@ -159,6 +169,30 @@ impl Rattle {
         let mut signature = module.make_signature();
         signature.returns.push(AbiParam::new(types::I64));
         let getter = module.declare_anonymous_function(&signature)?;
+        self.getters.insert(data, getter);
+        if module.isa().triple().binary_format == BinaryFormat::Coff {
+            // The PE format's thread-local storage: the thread's block for this module, and the
+            // static's place in it.
+            #[rustfmt::skip]
+            let bytes = [
+                0x8B, 0x05, 0, 0, 0, 0,                                 // mov eax, [rip + _tls_index]
+                0x65, 0x48, 0x8B, 0x0C, 0x25, 0x58, 0, 0, 0,            // mov rcx, gs:[0x58]
+                0x48, 0x8B, 0x04, 0xC1,                                 // mov rax, [rcx + 8 * rax]
+                0x48, 0x8D, 0x80, 0, 0, 0, 0,                           // lea rax, [rax + data@secrel32]
+                0xC3,                                                   // ret
+            ];
+            let relocs = [
+                ModuleReloc {
+                    offset: 2,
+                    kind: Reloc::X86PCRel4,
+                    name: ModuleRelocTarget::KnownSymbol(KnownSymbol::CoffTlsIndex),
+                    addend: -4,
+                },
+                ModuleReloc { offset: 22, kind: Reloc::X86SecRel, name: data.into(), addend: 0 },
+            ];
+            module.define_function_bytes(getter, ALIGNMENT, &bytes, &relocs)?;
+            return Ok(getter);
+        }
         // The linker recognizes the general dynamic model by exactly these 16 bytes after the first
         // instruction (ELF Handling For Thread-Local Storage, section 3.4.6 for x86-64).
         #[rustfmt::skip]
@@ -184,7 +218,6 @@ impl Rattle {
             },
         ];
         module.define_function_bytes(getter, ALIGNMENT, &bytes, &relocs)?;
-        self.getters.insert(data, getter);
         Ok(getter)
     }
 }
@@ -239,22 +272,67 @@ fn lines(compiled: &Compiled) -> Lines {
     Lines { starts, size }
 }
 
-fn frame_entry(func_id: FuncId, compiled: &Compiled) -> FrameDescriptionEntry {
-    let mut entry =
-        FrameDescriptionEntry::new(address_for_func(func_id), compiled.bytes.len() as u32);
-    let (mut at, mut depth) = (0, 8);
-    // The numbers that x86 and DWARF have for the registers, in the order of the pushes.
-    for (own, dwarf) in [(3, gimli::X86_64::RBX), (5, gimli::X86_64::RBP), (12, gimli::X86_64::R12), (13, gimli::X86_64::R13)] {
-        if compiled.frame.pushed >> own & 1 == 1 {
+const PUSHED: [(u8, gimli::Register); 4] = [
+    (3, gimli::X86_64::RBX),
+    (5, gimli::X86_64::RBP),
+    (12, gimli::X86_64::R12),
+    (13, gimli::X86_64::R13),
+];
+
+impl Frame {
+    /// The registers that the function pushes, each with where that is done.
+    fn pushes(&self) -> impl Iterator<Item = (u32, u8, gimli::Register)> {
+        let (pushed, mut at) = (self.shape.pushed, 0);
+        PUSHED.into_iter().filter(move |(own, _)| pushed >> own & 1 == 1).map(move |(own, dwarf)| {
             at += if own < 8 { 1 } else { 2 };
+            (at, own, dwarf)
+        })
+    }
+
+    pub(crate) fn entry(&self, func_id: FuncId) -> FrameDescriptionEntry {
+        let mut entry = FrameDescriptionEntry::new(address_for_func(func_id), self.size);
+        let mut depth = 8;
+        for (at, _, dwarf) in self.pushes() {
             depth += 8;
             entry.add_instruction(at, CallFrameInstruction::CfaOffset(depth));
             entry.add_instruction(at, CallFrameInstruction::Offset(dwarf, -depth));
         }
+        if self.shape.size > 0 {
+            depth += self.shape.size as i32;
+            entry.add_instruction(self.shape.body, CallFrameInstruction::CfaOffset(depth));
+        }
+        entry
     }
-    if compiled.frame.size > 0 {
-        depth += compiled.frame.size as i32;
-        entry.add_instruction(compiled.frame.body, CallFrameInstruction::CfaOffset(depth));
+
+    /// The `UNWIND_INFO` of x64 Windows without its flags, or `None` for a function that leaves the
+    /// stack as it is.
+    pub(crate) fn unwind_info(&self) -> Option<Vec<u8>> {
+        const PUSH_NONVOLATILE: u8 = 0;
+        const ALLOCATE_LARGE: u8 = 1;
+        const ALLOCATE_SMALL: u8 = 2;
+
+        let mut codes: Vec<[u8; 2]> = Vec::new();
+        let size = self.shape.size;
+        if size > 0 {
+            let at = u8::try_from(self.shape.body).unwrap();
+            if size <= 128 {
+                codes.push([at, ALLOCATE_SMALL | (size as u8 / 8 - 1) << 4]);
+            } else if let Ok(words) = u16::try_from(size / 8) {
+                codes.extend([[at, ALLOCATE_LARGE], words.to_le_bytes()]);
+            } else {
+                let [a, b, c, d] = size.to_le_bytes();
+                codes.extend([[at, ALLOCATE_LARGE | 1 << 4], [a, b], [c, d]]);
+            }
+        }
+        let pushes: Vec<_> = self.pushes().collect();
+        codes.extend(pushes.iter().rev().map(|&(at, own, _)| [at as u8, PUSH_NONVOLATILE | own << 4]));
+        if codes.is_empty() {
+            return None;
+        }
+        let end = if size > 0 { self.shape.body } else { pushes.last().unwrap().0 };
+        let mut info = vec![1, u8::try_from(end).unwrap(), codes.len() as u8, 0];
+        info.extend(codes.iter().flatten());
+        info.resize(info.len().next_multiple_of(4), 0);
+        Some(info)
     }
-    entry
 }

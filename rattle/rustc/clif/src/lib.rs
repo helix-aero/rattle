@@ -13,6 +13,8 @@ mod words;
 
 use cranelift_codegen::ir::{ExternalName, Function, Opcode, SourceLoc};
 use rattle_flat::object::{Field, Symbol};
+use rattle_flat::quick::convention;
+pub use rattle_flat::quick::convention::Convention;
 pub use rattle_flat::quick::{Backend, Refusal, Shape};
 
 /// Why a function has to be compiled another way.
@@ -34,7 +36,7 @@ impl std::fmt::Display for Unsupported {
     }
 }
 
-/// A function's code, for the System V ABI on x86-64 with AVX2, BMI, FMA, LZCNT and POPCNT.
+/// A function's code, for x86-64 with AVX2, BMI, FMA, LZCNT and POPCNT.
 #[derive(Debug)]
 pub struct Compiled {
     pub bytes: Vec<u8>,
@@ -80,6 +82,8 @@ pub struct Site {
     pub pad: Option<(u32, u32)>,
 }
 
+const BREAKPOINT: u8 = 0xCC;
+
 pub(crate) struct Extern {
     pub target: Target,
     pub is_near: bool,
@@ -114,6 +118,13 @@ fn assemble(
     frame: Shape,
 ) -> Compiled {
     let mut bytes = code.bytes;
+    let ends_with_call = |it: &rattle_flat::object::Relocation<Symbol>| {
+        matches!(it.target, Symbol::Site(_)) && it.offset as usize == bytes.len()
+    };
+    if convention::is_windows() && code.relocations.iter().any(ends_with_call) {
+        // Windows looks for a frame by the address that the call returns to.
+        bytes.push(BREAKPOINT);
+    }
     let mut relocations = Vec::with_capacity(code.relocations.len());
     let landing = &backend.landing;
     let mut returns = vec![0; landing.sites.len() as usize];

@@ -8,9 +8,84 @@
  
  # Uncomment to use an unreleased version of cranelift
  #[patch.crates-io]
+--- a/src/abi/mod.rs
++++ b/src/abi/mod.rs
+@@ -606,6 +606,24 @@
+         }
+     };
+ 
++    if fn_abi.c_variadic && args.iter().any(|arg| arg.value.layout().ty.is_floating_point()) {
++        let function = match func_ref {
++            CallTarget::Direct(func_ref) => fx.bcx.ins().func_addr(fx.pointer_type, func_ref),
++            CallTarget::Indirect(_, function) => function,
++        };
++        let fixed = fn_sig.inputs().skip_binder().len();
++        let values = args.iter().map(|arg| arg.value);
++        if crate::vendor::call_variadic(fx, function, fixed, values, ret_place) {
++            if let Some(dest) = target {
++                let ret_block = fx.get_block(dest);
++                fx.bcx.ins().jump(ret_block, &[]);
++            } else {
++                fx.bcx.ins().trap(TrapCode::user(1 /* unreachable */).unwrap());
++            }
++            return;
++        }
++    }
++
+     self::returning::codegen_with_call_return_arg(fx, &fn_abi.ret, ret_place, |fx, return_ptr| {
+         let mut call_args = return_ptr
+             .into_iter()
 --- a/src/base.rs
 +++ b/src/base.rs
-@@ -240,7 +240,7 @@
+@@ -31,6 +31,7 @@
+     clif_comments: CommentWriter,
+     func_debug_cx: Option<FunctionDebugContext>,
+     inline_asm: String,
++    vendor: crate::vendor::Vendor,
+ }
+ 
+ pub(crate) fn codegen_fn<'tcx>(
+@@ -118,6 +119,7 @@
+         clif_comments,
+         inline_asm: String::new(),
+         inline_asm_index: 0,
++        vendor: Default::default(),
+     };
+ 
+     tcx.prof.generic_activity("codegen clif ir").run(|| codegen_fn_body(&mut fx, start_block));
+@@ -129,6 +131,7 @@
+     let clif_comments = fx.clif_comments;
+     let func_debug_cx = fx.func_debug_cx;
+     let inline_asm = fx.inline_asm;
++    let vendor = fx.vendor;
+ 
+     fx.constants_cx.finalize(fx.tcx, &mut *fx.module);
+ 
+@@ -146,7 +149,7 @@
+     // Verify function
+     verify_func(tcx, &clif_comments, &func);
+ 
+-    CodegenedFunction { symbol_name, func_id, func, clif_comments, func_debug_cx, inline_asm }
++    CodegenedFunction { symbol_name, func_id, func, clif_comments, func_debug_cx, inline_asm, vendor }
+ }
+ 
+ pub(crate) fn compile_fn(
+@@ -158,12 +161,14 @@
+     module: &mut dyn Module,
+     debug_context: Option<&mut DebugContext>,
+     global_asm: &mut String,
++    vendor: &mut crate::vendor::Vendor,
+     codegened_func: CodegenedFunction,
+ ) {
+     let _timer = prof.generic_activity_with_arg("compile function", &*codegened_func.symbol_name);
+ 
+     let clif_comments = codegened_func.clif_comments;
+     global_asm.push_str(&codegened_func.inline_asm);
++    vendor.append(codegened_func.vendor);
+ 
+     // Store function in context
+     let context = cached_context;
+@@ -240,7 +245,7 @@
              &clif_comments,
          );
  
@@ -19,6 +94,16 @@
              crate::pretty_clif::write_ir_file(
                  output_filenames,
                  &format!("{}.vcode", codegened_func.symbol_name),
+--- a/src/common.rs
++++ b/src/common.rs
+@@ -298,6 +298,7 @@
+ 
+     pub(crate) inline_asm: String,
+     pub(crate) inline_asm_index: u32,
++    pub(crate) vendor: crate::vendor::Vendor,
+ }
+ 
+ impl<'tcx> LayoutOfHelpers<'tcx> for FunctionCx<'_, '_, 'tcx> {
 --- a/src/debuginfo/emit.rs
 +++ b/src/debuginfo/emit.rs
 @@ -9,7 +9,7 @@
@@ -68,7 +153,7 @@
  pub(crate) fn producer(sess: &Session) -> String {
 --- a/src/debuginfo/unwind.rs
 +++ b/src/debuginfo/unwind.rs
-@@ -5,15 +5,16 @@
+@@ -5,15 +5,17 @@
  use cranelift_codegen::isa::unwind::UnwindInfo;
  use cranelift_module::DataId;
  use cranelift_object::ObjectProduct;
@@ -83,11 +168,12 @@
  };
  use super::object::WriteDebugInfo;
  use crate::prelude::*;
-+use crate::rattle::CallSites;
++use crate::rattle::{CallSites, Frame};
++use crate::windows;
  
  pub(crate) const EXCEPTION_HANDLER_CLEANUP: u32 = 0;
  pub(crate) const EXCEPTION_HANDLER_CATCH: u32 = 1;
-@@ -22,6 +23,10 @@
+@@ -22,6 +24,11 @@
      endian: RunTimeEndian,
      frame_table: FrameTable,
      cie_id: Option<CieId>,
@@ -95,18 +181,23 @@
 +    plain_cie_id: Option<CieId>,
 +    tables: Vec<u8>,
 +    tables_id: Option<DataId>,
++    windows: windows::Tables,
  }
  
  impl UnwindContext {
-@@ -32,6 +37,7 @@
+@@ -32,7 +39,10 @@
          };
          let mut frame_table = FrameTable::default();
  
+-        let cie_id = if let Some(mut cie) = module.isa().create_systemv_cie() {
 +        let mut plain_cie_id = None;
-         let cie_id = if let Some(mut cie) = module.isa().create_systemv_cie() {
++        let cie_id = if !is_coff(module)
++            && let Some(mut cie) = module.isa().create_systemv_cie()
++        {
              let ptr_encoding = if pic_eh_frame {
                  gimli::DwEhPe(gimli::DW_EH_PE_pcrel.0 | gimli::DW_EH_PE_sdata4.0)
-@@ -40,6 +46,7 @@
+             } else {
+@@ -40,6 +50,7 @@
              };
  
              cie.fde_address_encoding = ptr_encoding;
@@ -114,7 +205,7 @@
  
              // FIXME only add personality function and lsda when necessary: https://github.com/rust-lang/rust/blob/1f76d219c906f0112bb1872f33aa977164c53fa6/compiler/rustc_codegen_ssa/src/mir/mod.rs#L200-L204
              if cfg!(feature = "unwinding") {
-@@ -111,7 +118,14 @@
+@@ -111,7 +122,15 @@
              None
          };
  
@@ -126,11 +217,12 @@
 +            plain_cie_id,
 +            tables: Vec::new(),
 +            tables_id: None,
++            windows: windows::Tables::default(),
 +        }
      }
  
      pub(crate) fn add_function(
-@@ -137,100 +151,19 @@
+@@ -137,109 +156,83 @@
  
          match unwind_info {
              UnwindInfo::SystemV(unwind_info) => {
@@ -237,69 +329,52 @@
 -
 -                self.frame_table.add_fde(self.cie_id.unwrap(), fde);
 +                self.add_entry(module, unwind_info.to_fde(address_for_func(func_id)), call_sites);
++            }
++            UnwindInfo::WindowsX64(unwind_info) => {
++                let mut info = vec![0; unwind_info.emit_size()];
++                unwind_info.emit(&mut info);
++                let size = context.compiled_code().unwrap().buffer.data().len() as u32;
++                self.windows.add(module, func_id, size, info, None);
              }
-             UnwindInfo::WindowsX64(_) | UnwindInfo::WindowsArm64(_) => {
+-            UnwindInfo::WindowsX64(_) | UnwindInfo::WindowsArm64(_) => {
++            UnwindInfo::WindowsArm64(_) => {
                  // Windows does not have debug info for its unwind info.
-@@ -239,6 +172,78 @@
+             }
+             unwind_info => unimplemented!("{:?}", unwind_info),
          }
      }
  
++    /// Adds a function that Rattle compiled.
++    pub(crate) fn add_frame(
++        &mut self,
++        module: &mut dyn Module,
++        func_id: FuncId,
++        frame: &Frame,
++        call_sites: CallSites,
++    ) {
++        if !is_coff(module) {
++            return self.add_entry(module, frame.entry(func_id), call_sites);
++        }
++        if let Some(info) = frame.unwind_info() {
++            let calls = table_of_calls(module, self.endian, call_sites);
++            self.windows.add(module, func_id, frame.size, info, calls);
++        }
++    }
++
 +    /// Adds a function's frame, with the landing pad and the tag of each of its calls.
-+    pub(crate) fn add_entry(
++    fn add_entry(
 +        &mut self,
 +        module: &mut dyn Module,
 +        mut fde: FrameDescriptionEntry,
 +        call_sites: CallSites,
 +    ) {
-+        if cfg!(feature = "unwinding") && call_sites.iter().any(|(_, pad)| pad.is_some()) {
-+            let encoding = Encoding {
-+                format: Format::Dwarf32,
-+                version: 1,
-+                address_size: module.isa().frontend_config().pointer_bytes(),
-+            };
-+
-+            let mut gcc_except_table_data = GccExceptTable {
-+                call_sites: CallSiteTable(vec![]),
-+                actions: ActionTable::new(),
-+                type_info: TypeInfoTable::new(gimli::DW_EH_PE_udata4),
-+            };
-+
-+            let catch_type = gcc_except_table_data.type_info.add(Address::Constant(0));
-+            let catch_action = gcc_except_table_data
-+                .actions
-+                .add(Action { kind: ActionKind::Catch(catch_type), next_action: None });
-+
-+            let mut latest = None;
-+            for (ret_addr, pad) in call_sites {
-+                let end = u64::from(ret_addr);
-+                if latest == Some(pad) {
-+                    let site = gcc_except_table_data.call_sites.0.last_mut().unwrap();
-+                    site.length = end - site.start;
-+                    continue;
-+                }
-+                latest = Some(pad);
-+                gcc_except_table_data.call_sites.0.push(CallSite {
-+                    start: end - 1,
-+                    length: 1,
-+                    landing_pad: pad.map_or(0, |(landing_pad, _)| u64::from(landing_pad)),
-+                    action_entry: match pad {
-+                        None | Some((_, EXCEPTION_HANDLER_CLEANUP)) => None,
-+                        Some((_, EXCEPTION_HANDLER_CATCH)) => Some(catch_action),
-+                        Some(_) => unreachable!(),
-+                    },
-+                });
-+            }
-+
-+            let mut gcc_except_table = super::emit::WriterRelocate::new(self.endian);
-+            gcc_except_table_data.write(&mut gcc_except_table, encoding).unwrap();
-+            assert!(gcc_except_table.relocs.is_empty());
-+
++        if let Some(calls) = table_of_calls(module, self.endian, call_sites) {
 +            let tables = *self
 +                .tables_id
 +                .get_or_insert_with(|| module.declare_anonymous_data(false, false).unwrap());
 +            let Address::Symbol { symbol, .. } = address_for_data(tables) else { unreachable!() };
 +            fde.lsda = Some(Address::Symbol { symbol, addend: self.tables.len() as i64 });
-+            self.tables.extend(gcc_except_table.writer.slice());
++            self.tables.extend(calls);
 +        }
 +
 +        let cie_id = if fde.lsda.is_some() { self.cie_id } else { self.plain_cie_id };
@@ -317,8 +392,214 @@
 +    }
 +
      pub(crate) fn emit(self, product: &mut ObjectProduct) {
++        self.windows.emit(product);
++
          let mut eh_frame = EhFrame::from(super::emit::WriterRelocate::new(self.endian));
          self.frame_table.write_eh_frame(&mut eh_frame).unwrap();
+ 
+@@ -310,6 +303,64 @@
+     }
+ }
+ 
++fn is_coff(module: &dyn Module) -> bool {
++    module.isa().triple().binary_format == target_lexicon::BinaryFormat::Coff
++}
++
++/// What the personality function reads: the landing pad and the tag of each call. There is none for
++/// a function without pads.
++fn table_of_calls(
++    module: &dyn Module,
++    endian: RunTimeEndian,
++    call_sites: CallSites,
++) -> Option<Vec<u8>> {
++    if !cfg!(feature = "unwinding") || call_sites.iter().all(|(_, pad)| pad.is_none()) {
++        return None;
++    }
++    let encoding = Encoding {
++        format: Format::Dwarf32,
++        version: 1,
++        address_size: module.isa().frontend_config().pointer_bytes(),
++    };
++
++    let mut gcc_except_table_data = GccExceptTable {
++        call_sites: CallSiteTable(vec![]),
++        actions: ActionTable::new(),
++        type_info: TypeInfoTable::new(gimli::DW_EH_PE_udata4),
++    };
++
++    let catch_type = gcc_except_table_data.type_info.add(Address::Constant(0));
++    let catch_action = gcc_except_table_data
++        .actions
++        .add(Action { kind: ActionKind::Catch(catch_type), next_action: None });
++
++    let mut latest = None;
++    for (ret_addr, pad) in call_sites {
++        let end = u64::from(ret_addr);
++        if latest == Some(pad) {
++            let site = gcc_except_table_data.call_sites.0.last_mut().unwrap();
++            site.length = end - site.start;
++            continue;
++        }
++        latest = Some(pad);
++        gcc_except_table_data.call_sites.0.push(CallSite {
++            start: end - 1,
++            length: 1,
++            landing_pad: pad.map_or(0, |(landing_pad, _)| u64::from(landing_pad)),
++            action_entry: match pad {
++                None | Some((_, EXCEPTION_HANDLER_CLEANUP)) => None,
++                Some((_, EXCEPTION_HANDLER_CATCH)) => Some(catch_action),
++                Some(_) => unreachable!(),
++            },
++        });
++    }
++
++    let mut gcc_except_table = super::emit::WriterRelocate::new(endian);
++    gcc_except_table_data.write(&mut gcc_except_table, encoding).unwrap();
++    assert!(gcc_except_table.relocs.is_empty());
++    Some(gcc_except_table.writer.into_vec())
++}
++
+ unsafe extern "C" {
+     // libunwind import
+     fn __register_frame(fde: *const u8);
+--- a/src/driver/aot.rs
++++ b/src/driver/aot.rs
+@@ -39,6 +39,7 @@
+     debug_context: Option<DebugContext>,
+     codegened_functions: Vec<CodegenedFunction>,
+     global_asm: String,
++    vendor: crate::vendor::Vendor,
+ }
+ 
+ fn make_module(tcx: TyCtxt<'_>, cgu_name: &str) -> AotModule {
+@@ -77,6 +78,7 @@
+         debug_context,
+         codegened_functions,
+         global_asm,
++        vendor: Default::default(),
+     }
+ }
+ 
+@@ -185,6 +187,7 @@
+             }
+             MonoItem::Static(def_id) => {
+                 let data_id = crate::constant::codegen_static(tcx, &mut module.module, def_id);
++                crate::windows::define_import(tcx, &mut module.module, data_id);
+                 if let Some(debug_context) = module.debug_context.as_mut() {
+                     debug_context.define_static(tcx, &mut type_dbg, def_id, data_id);
+                 }
+@@ -227,6 +230,7 @@
+                 &mut aot_module.module,
+                 aot_module.debug_context.as_mut(),
+                 &mut aot_module.global_asm,
++                &mut aot_module.vendor,
+                 codegened_func,
+             );
+         }
+@@ -234,7 +238,7 @@
+ 
+     let global_asm_object_file =
+         prof.generic_activity_with_arg("compile assembly", &*cgu_name).run(|| {
+-            if aot_module.global_asm.is_empty() {
++            if aot_module.global_asm.is_empty() && aot_module.vendor.is_empty() {
+                 return Ok::<_, String>(None);
+             }
+ 
+@@ -242,6 +246,7 @@
+             crate::global_asm::compile_global_asm(
+                 &aot_module.global_asm_config,
+                 aot_module.global_asm,
++                &aot_module.vendor,
+                 &global_asm_object_file,
+             )?;
+ 
+--- a/src/global_asm.rs
++++ b/src/global_asm.rs
+@@ -212,9 +212,10 @@
+ pub(crate) fn compile_global_asm(
+     config: &GlobalAsmConfig,
+     global_asm: String,
++    vendor: &crate::vendor::Vendor,
+     global_asm_object_file: &Path,
+ ) -> Result<(), String> {
+-    assert!(!global_asm.is_empty());
++    assert!(!global_asm.is_empty() || !vendor.is_empty());
+ 
+     // Remove all LLVM style comments
+     let mut global_asm = global_asm
+@@ -258,10 +259,15 @@
+             // JSON targets currently require `-Zunstable-options`
+             // Tracking issue: https://github.com/rust-lang/rust/issues/151528
+             .arg("-Zunstable-options")
++            .arg("-Copt-level=1")
++            .arg("-Cpanic=abort")
+             .stdin(Stdio::piped())
+             .spawn()
+             .expect("Failed to spawn `as`.");
+         let mut stdin = child.stdin.take().unwrap();
++        if !vendor.is_empty() {
++            stdin.write_all(vendor.attributes().as_bytes()).unwrap();
++        }
+         stdin
+             .write_all(
+                 br####"
+@@ -271,18 +277,15 @@
+                 #[rustc_builtin_macro]
+                 #[rustc_macro_transparency = "semiopaque"]
+                 macro global_asm() { /* compiler built-in */ }
+-                global_asm!(r###"
+                 "####,
+             )
+             .unwrap();
++        stdin.write_all(b"global_asm!(r###\"\n").unwrap();
+         stdin.write_all(global_asm.as_bytes()).unwrap();
+-        stdin
+-            .write_all(
+-                br####"
+-                "###);
+-                "####,
+-            )
+-            .unwrap();
++        stdin.write_all(b"\n\"###);\n").unwrap();
++        if !vendor.is_empty() {
++            stdin.write_all(vendor.items().as_bytes()).unwrap();
++        }
+         std::mem::drop(stdin);
+         let status = child.wait().expect("Failed to wait for `as`.");
+         if !status.success() {
+--- a/src/intrinsics/llvm.rs
++++ b/src/intrinsics/llvm.rs
+@@ -70,6 +70,8 @@
+             });
+         }
+ 
++        _ if crate::vendor::call(fx, intrinsic, args, ret) => {}
++
+         _ => {
+             fx.tcx
+                 .dcx()
+--- a/src/intrinsics/llvm_aarch64.rs
++++ b/src/intrinsics/llvm_aarch64.rs
+@@ -1220,6 +1220,8 @@
+             }
+         }
+ 
++        _ if crate::vendor::call(fx, intrinsic, args, ret) => {}
++
+         _ => {
+             fx.tcx.dcx().warn(format!(
+                 "unsupported AArch64 llvm intrinsic {}; replacing with trap",
+--- a/src/intrinsics/llvm_x86.rs
++++ b/src/intrinsics/llvm_x86.rs
+@@ -1346,6 +1346,8 @@
+             );
+         }
+ 
++        _ if crate::vendor::call(fx, intrinsic, args, ret) => {}
++
+         _ => {
+             fx.tcx
+                 .dcx()
 --- a/src/intrinsics/mod.rs
 +++ b/src/intrinsics/mod.rs
 @@ -764,18 +764,28 @@
@@ -398,7 +679,7 @@
 +}
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -73,6 +73,7 @@
+@@ -73,11 +73,14 @@
  mod optimize;
  mod pointer;
  mod pretty_clif;
@@ -406,21 +687,31 @@
  mod toolchain;
  mod unsize;
  mod unwind_module;
+ mod value_and_place;
++mod vendor;
+ mod vtable;
++mod windows;
+ 
+ mod prelude {
+     pub(crate) use cranelift_codegen::Context;
 --- a/src/unwind_module.rs
 +++ b/src/unwind_module.rs
-@@ -1,6 +1,6 @@
+@@ -1,7 +1,7 @@
  use cranelift_codegen::Context;
  use cranelift_codegen::control::ControlPlane;
 -use cranelift_codegen::ir::Signature;
+-use cranelift_codegen::isa::{TargetFrontendConfig, TargetIsa};
 +use cranelift_codegen::ir::{FuncRef, Function, GlobalValue, GlobalValueData, Signature};
- use cranelift_codegen::isa::{TargetFrontendConfig, TargetIsa};
++use cranelift_codegen::isa::{CallConv, TargetFrontendConfig, TargetIsa};
  use cranelift_module::{
      DataDescription, DataId, FuncId, FuncOrDataId, Linkage, Module, ModuleDeclarations,
-@@ -9,22 +9,25 @@
+     ModuleReloc, ModuleResult,
+@@ -9,22 +9,26 @@
  use cranelift_object::{ObjectModule, ObjectProduct};
  
  use crate::UnwindContext;
 +use crate::rattle::Rattle;
++use crate::windows::fit_cranelift;
  
  /// A wrapper around a [Module] which adds any defined function to the [UnwindContext].
  pub(crate) struct UnwindModule<T> {
@@ -444,7 +735,7 @@
          let mut product = self.module.finish();
          self.unwind_context.emit(&mut product);
          product
-@@ -34,12 +37,19 @@
+@@ -34,12 +38,19 @@
  #[cfg(feature = "jit")]
  impl UnwindModule<cranelift_jit::JITModule> {
      pub(crate) fn finalize_definitions(mut self) -> cranelift_jit::JITModule {
@@ -464,7 +755,7 @@
  impl<T: Module> Module for UnwindModule<T> {
      fn isa(&self) -> &dyn TargetIsa {
          self.module.isa()
-@@ -50,7 +60,7 @@
+@@ -50,7 +61,7 @@
      }
  
      fn get_name(&self, name: &str) -> Option<FuncOrDataId> {
@@ -473,7 +764,7 @@
      }
  
      fn target_config(&self) -> TargetFrontendConfig {
-@@ -63,7 +73,7 @@
+@@ -63,7 +74,7 @@
          linkage: Linkage,
          signature: &Signature,
      ) -> ModuleResult<FuncId> {
@@ -482,7 +773,7 @@
      }
  
      fn declare_anonymous_function(&mut self, signature: &Signature) -> ModuleResult<FuncId> {
-@@ -77,19 +87,43 @@
+@@ -77,19 +88,46 @@
          writable: bool,
          tls: bool,
      ) -> ModuleResult<DataId> {
@@ -520,9 +811,12 @@
          ctx: &mut Context,
          ctrl_plane: &mut ControlPlane,
      ) -> ModuleResult<()> {
-+        if let Some((entry, sites)) = self.rattle.define(&mut self.module, func, &ctx.func)? {
-+            self.unwind_context.add_entry(&mut self.module, entry, sites);
++        if let Some((frame, sites)) = self.rattle.define(&mut self.module, func, &ctx.func)? {
++            self.unwind_context.add_frame(&mut self.module, func, &frame, sites);
 +            return Ok(());
++        }
++        if self.isa().default_call_conv() == CallConv::WindowsFastcall {
++            fit_cranelift(&mut ctx.func);
 +        }
          self.module.define_function_with_control_plane(func, ctx, ctrl_plane)?;
          self.unwind_context.add_function(&mut self.module, func, ctx);

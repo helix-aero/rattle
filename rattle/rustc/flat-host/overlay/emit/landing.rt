@@ -44,6 +44,8 @@ pub struct Landing {
     pub slot: Object,
     is_pending: bool,
     pub is_broken: bool,
+    /// The encoder's length behind the latest call.
+    pub latest_return: u32,
 }
 
 impl Landing {
@@ -55,6 +57,7 @@ impl Landing {
             slot: NONE,
             is_pending: false,
             is_broken: false,
+            latest_return: NONE,
         }
     }
 
@@ -64,6 +67,7 @@ impl Landing {
         self.reloads.clear();
         self.is_pending = false;
         self.is_broken = false;
+        self.latest_return = NONE;
     }
 
     pub fn meet(&mut self) {
@@ -84,6 +88,7 @@ pub fn returns(e: &mut Emitter<'_>, op: Op, position: u32) {
         pad: NONE,
     });
     e.out.mark(Symbol::Site(site));
+    e.landing.latest_return = e.out.length();
 }
 
 /// Takes the first operation after a call and its words. Says whether the next one is reached.
@@ -112,7 +117,6 @@ pub fn leave(e: &mut Emitter<'_>, op: Op, call: u32) -> bool {
             e.out.bind(next);
             true
         }
-        // Both ways lead here, so there is no branch left.
         Kind::Label => {
             land(e, call, op.c);
             true

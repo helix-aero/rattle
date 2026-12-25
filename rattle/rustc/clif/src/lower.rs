@@ -227,6 +227,7 @@ impl<'a> Lowerer<'a> {
                     let low = self.incoming(low, false);
                     words.push(vec![low, self.incoming(high, false)]);
                 }
+                Way::Address(slot) => words.push(vec![self.incoming(slot, false)]),
                 Way::Struct(start, count) => {
                     words.push((start..start + count).map(|at| self.incoming(Slot::Stack(at), false)).collect());
                 }
@@ -243,6 +244,10 @@ impl<'a> Lowerer<'a> {
                 }
                 Way::One(_) => one(words[0]),
                 Way::Two(..) => two(words[0], words[1]),
+                Way::Address(_) => {
+                    let from = address::address(self.b, words[0]);
+                    one(whole::load(self.b, from))
+                }
                 Way::Struct(..) => {
                     let start = self.b.object(8 * words.len() as u32, 16);
                     for (at, &word) in words.iter().enumerate() {
@@ -729,6 +734,12 @@ impl<'a> Lowerer<'a> {
                     front.push((low, held.low, false));
                     front.push((high, held.high, false));
                 }
+                Way::Address(slot) => {
+                    let copy = self.b.object(16, 16);
+                    let to = address::address(self.b, copy);
+                    whole::store(self.b, to, held.low);
+                    front.push((slot, copy, false));
+                }
                 Way::Struct(start, count) => {
                     for at in 0..count {
                         let from = address::advance(self.b, address::address(self.b, held.low), 8 * at as u64);
@@ -763,7 +774,7 @@ impl<'a> Lowerer<'a> {
                     two(low, self.incoming(high, false))
                 }
                 Way::One(slot) => one(self.incoming(slot, is_float)),
-                Way::Struct(..) => unreachable!(),
+                Way::Address(_) | Way::Struct(..) => unreachable!(),
             });
         }
         Ok(results)
@@ -817,7 +828,7 @@ impl<'a> Lowerer<'a> {
                     front.push((slot, word));
                 }
                 Way::Two(low, high) => front.extend([(low, held.low), (high, held.high)]),
-                Way::Struct(..) => unreachable!(),
+                Way::Address(_) | Way::Struct(..) => unreachable!(),
             }
         }
         if args.is_empty() && self.struct_result != NONE {

@@ -7,9 +7,10 @@
 //! There is no stack limit in a register. A large frame touches each of its pages in order, so
 //! that the guard page below the stack catches an overflow.
 
+use crate::convention::is_windows;
 use crate::emit::moves::{before_call, make_moves};
 use crate::emit::{Emitter, landing, places, symbol};
-use crate::encode::{Encoder, control, direct, memory, words};
+use crate::encode::{Encoder, Rm, control, direct, memory, words};
 use flat_ir::*;
 
 #[derive(Clone, Copy)]
@@ -23,6 +24,11 @@ pub struct Frame {
 pub const NO_FRAME: Frame = Frame { size: 0, body: 0 };
 
 const PAGE: u32 = 4096;
+
+/// Beyond these, a loop is shorter.
+const MAX_PAGES_TOUCHED_APART: u32 = 4;
+
+const SHORT_JUMP_BYTES: u32 = 2;
 
 /// The bytes that the saved registers take.
 #[inline(always)]
@@ -43,16 +49,33 @@ pub fn prologue(e: &mut Emitter<'_>) {
 
     let above = pushed(used) + 8;
     let size = (e.a.frame_size + above + 15) / 16 * 16 - above;
-    touch_pages(e.out, size);
+    let jumps = touch_pages(e, size / PAGE);
     move_rsp(e.out, SUB, size);
-    e.frame = Frame { size, body: e.out.length() };
+    e.frame = Frame { size, body: e.out.length() + jumps };
 }
 
-fn touch_pages(out: &mut Encoder, size: u32) {
-    for page in 1..size / PAGE + 1 {
-        let below = memory(RSP, (page * PAGE).wrapping_neg());
-        places::store(out, below, 8, crate::emit::Place::Register(RAX), RAX);
+/// Gives the size of its jump, which the encoder leaves out so far.
+fn touch_pages(e: &mut Emitter<'_>, pages: u32) -> u32 {
+    if pages <= MAX_PAGES_TOUCHED_APART {
+        for page in 1..pages + 1 {
+            touch(e.out, memory(RSP, (page * PAGE).wrapping_neg()));
+        }
+        return 0;
     }
+    // The other passes' labels are below.
+    let turn = e.b.targets.len() + 2 * e.count + 2;
+    words::lea(e.out, 8, R11, memory(RSP, (pages * PAGE).wrapping_neg()));
+    words::lea(e.out, 8, RAX, memory(RSP, 0));
+    e.out.bind(turn);
+    words::immediate(e.out, SUB, 8, direct(RAX), PAGE as u64);
+    touch(e.out, memory(RAX, 0));
+    words::alu(e.out, CMP, 8, RAX, direct(R11));
+    e.out.jump(NOT_EQUAL, turn);
+    SHORT_JUMP_BYTES
+}
+
+fn touch(out: &mut Encoder, at: Rm) {
+    places::store(out, at, 8, crate::emit::Place::Register(RAX), RAX);
 }
 
 /// A call or a return. A call for good is a trap, since there is no runtime.
@@ -73,6 +96,10 @@ pub fn leave(e: &mut Emitter<'_>, op: Op, position: u32) {
 
 fn epilogue(e: &mut Emitter<'_>) {
     let used = e.a.used;
+    // Windows runs no handler for a call that returns to an epilogue.
+    if is_windows() && e.landing.latest_return == e.out.length() {
+        e.out.pass();
+    }
     move_rsp(e.out, ADD, e.frame.size);
     restore(e.out, used, 13);
     restore(e.out, used, 12);

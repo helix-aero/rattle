@@ -4,11 +4,11 @@
 //! Says which of the given files of Cranelift's IR Rattle compiles, and writes one's code if it is
 //! alone.
 
-use rattle_clif::{Backend, compile};
+use rattle_clif::{Backend, Convention, compile};
 
 fn main() {
     let files: Vec<String> = std::env::args().skip(1).collect();
-    let mut backend = Backend::new();
+    let mut backend = Backend::new(Convention::SystemV);
     for file in &files {
         let text = std::fs::read_to_string(file).unwrap();
         for func in cranelift_reader::parse_functions(&text).unwrap() {

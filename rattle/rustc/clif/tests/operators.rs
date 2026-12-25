@@ -6,7 +6,7 @@
 mod common;
 
 use common::{agree, parse, target};
-use rattle_clif::Backend;
+use rattle_clif::{Backend, Convention};
 
 const WORDS: &[&str] = &["i8", "i16", "i32", "i64"];
 const INTEGERS: &[&str] = &["i8", "i16", "i32", "i64", "i128"];
@@ -56,7 +56,7 @@ struct Tester {
 
 impl Tester {
     fn new() -> Tester {
-        Tester { isa: target(), backend: Backend::new(), missing: Vec::new(), done: 0 }
+        Tester { isa: target(), backend: Backend::new(Convention::SystemV), missing: Vec::new(), done: 0 }
     }
 
     /// The code uses `v10`, `v11` and `v12`, and gives `v20`, and `v21` if there are two results.

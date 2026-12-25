@@ -12,7 +12,26 @@ pub struct Edit {
     pub new: &'static str,
 }
 
+/// Constants that depend on the convention here, wherever they are used.
+pub const RENAMES: &[(&str, &str)] = &[
+    ("XMM14", "crate::convention::first_scratch()"),
+    ("XMM15", "crate::convention::second_scratch()"),
+];
+
 pub const EDITS: &[Edit] = &[
+    Edit {
+        file: "allocate.rt",
+        old: "    let lost = if is_float { FLOATS } else { LOST_WORDS };\n",
+        new: "    let lost = crate::convention::overwritten(is_float);\n",
+    },
+    Edit {
+        file: "sweep.rt",
+        old: "            Kind::Call => {
+                crossing::by_variables(self);\n",
+        new: "            Kind::Call => {
+                self.stack_slots = self.stack_slots.max(crate::convention::shadow_words());
+                crossing::by_variables(self);\n",
+    },
     // A jump in place of a last call would hide the caller from a backtrace and its pads from the
     // unwinder.
     Edit {
@@ -82,6 +101,11 @@ pub const EDITS: &[Edit] = &[
     pub fn mark(&mut self, target: Symbol) {
         let start = self.here();
         self.references.push(Reference { start, field: Field::Mark, target });
+    }
+
+    /// Does nothing, in one byte.
+    pub fn pass(&mut self) {
+        self.byte(0x90);
     }
 
     pub fn length(&self) -> u32 {

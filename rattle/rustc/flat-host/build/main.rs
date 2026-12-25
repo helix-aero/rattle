@@ -96,6 +96,9 @@ fn edited(rattle: &Path, file: &Path, mut text: String) -> String {
         assert!(count == 1, "{}: {count} places for the edit of `{}`", edit.file, edit.old);
         text = text.replace(edit.old, edit.new);
     }
+    for (old, new) in edits::RENAMES {
+        text = text.replace(old, new);
+    }
     text
 }
 

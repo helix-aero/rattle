@@ -19,7 +19,7 @@ mkdir -p "$fresh" "$work"
 cp -r "$source/." "$fresh"
 rm -f "$fresh/rust-toolchain.toml"
 patch --quiet --directory "$fresh" --strip 1 < "$here/hook.patch"
-cp "$here/rattle.rs" "$fresh/src/rattle.rs"
+cp "$here"/{rattle,vendor,windows}.rs "$fresh/src/"
 [ ! -f "$work/Cargo.lock" ] || cp "$work/Cargo.lock" "$fresh/Cargo.lock"
 (cd "$fresh" && find . -type f) | while read -r file; do
     if ! cmp --silent "$fresh/$file" "$work/$file"; then

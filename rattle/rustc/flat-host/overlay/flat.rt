@@ -6,6 +6,7 @@
 pub mod allocate;
 pub mod builder;
 mod cells;
+pub mod convention;
 pub mod data;
 mod dispatch;
 pub mod emit;
@@ -17,6 +18,7 @@ pub mod scalars;
 mod sweep;
 mod table;
 
+use convention::Convention;
 use emit::landing;
 use flat_ir::NONE;
 use table::Table;
@@ -62,7 +64,9 @@ pub struct Shape {
 }
 
 impl Backend {
-    pub fn new() -> Backend {
+    /// All the backends of a process have the same convention.
+    pub fn new(convention: Convention) -> Backend {
+        convention::set(convention);
         Backend {
             b: builder::Builder::new(),
             promoter: promote::Promoter::new(),

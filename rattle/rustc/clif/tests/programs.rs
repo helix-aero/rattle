@@ -6,7 +6,7 @@
 mod common;
 
 use common::{link, parse, part_by_cranelift, part_by_rattle, target};
-use rattle_clif::Backend;
+use rattle_clif::{Backend, Convention};
 use std::fmt::Write;
 
 const TYPES: &[&str] = &["i8", "i16", "i32", "i64", "i64", "i128", "f32", "f64", "i32x4"];
@@ -439,7 +439,7 @@ fn check(isa: &cranelift_codegen::isa::OwnedTargetIsa, backend: &mut Backend, se
 #[test]
 fn random_programs_agree() {
     let isa = target();
-    let mut backend = Backend::new();
+    let mut backend = Backend::new(Convention::SystemV);
     let read = |name: &str, or: u64| std::env::var(name).ok().map_or(or, |it| it.parse().unwrap());
     let (start, count) = (read("RATTLE_SEED", 0), read("RATTLE_CASES", 2000));
     let mut wrong = Vec::new();

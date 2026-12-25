@@ -23,6 +23,11 @@ RUSTC_WRAPPER=$PWD/rustc/codegen/rustc-rattle cargo build
 
 Rattle gets each function first. Cranelift compiles the few that Rattle refuses, so every program compiles.
 
+LLVM still has two jobs:
+
+- **Crates that ask for optimization.** Rattle has no optimizer, so `rustc-rattle` leaves a crate to LLVM when its Cargo profile sets an `opt-level` other than 0. `RATTLE_OPTIMIZED=1` gives these crates to Rattle too.
+- **Instructions that neither Rattle nor Cranelift knows.** [`vendor.rs`](codegen/vendor.rs) puts each such vendor intrinsic in a small function that LLVM compiles, along with C calls that pass floats to a function with any number of arguments.
+
 ## What is proven
 
 The proofs in this repository are about Rattle's compiler, and they don't cover a program that is compiled here.
@@ -35,9 +40,10 @@ The proofs in this repository are about Rattle's compiler, and they don't cover 
 
 ## Limits
 
-- Only x86-64 Linux with ELF works. On other targets every function goes to Cranelift.
+- x86-64 Linux with ELF works. x86-64 Windows works with the GNU toolchain (`x86_64-pc-windows-gnu`) in small programs, and the MSVC one isn't supported yet. On other targets every function goes to Cranelift.
+- On Windows, an exception skips the cleanup of the functions that Cranelift compiles.
 - The code needs a processor with AVX2, BMI1, BMI2, FMA, LZCNT and POPCNT.
-- There is no optimization: the backend is for debug builds, and `opt-level` changes nothing in what Rattle writes.
+- There is no optimization: the backend is for debug builds.
 - Cranelift compiles functions with 128-bit atomics, arithmetic on vectors that aren't 128 bits long, and some vector instructions.
 - Every atomic operation is sequentially consistent, which is stronger than what the source asks for.
 - A line in the debug information covers the code up to the end of a call. Backtraces are exact, and stepping through a function is coarse.
@@ -50,6 +56,7 @@ The proofs in this repository are about Rattle's compiler, and they don't cover 
 | `RATTLE_CODEGEN=only` | stops at the first function that Rattle can't compile |
 | `RATTLE_SYMBOLS=0101` | gives Rattle only the functions whose symbol has a hash that ends in these bits, to find a miscompiled function by halves |
 | `RATTLE_REPORT=file` | adds the count of functions for each module, and the reason for each one that Cranelift got |
+| `RATTLE_OPTIMIZED=1` | gives Rattle the crates that ask for optimization too |
 | `RATTLE_DUMP=folder` | writes the Cranelift IR of those functions, which `cargo run --example compile` in `clif` reads |
 
 Cargo doesn't know about these variables or about a new build of the backend, so use an empty target folder after a change.
@@ -60,6 +67,10 @@ Cargo doesn't know about these variables or about a new build of the backend, so
 cd clif
 cargo test                                             # each operator, and random programs, against Cranelift
 RATTLE_CASES=60000 RATTLE_SEED=7 cargo test --release  # more programs
+
+cd ../codegen
+./compare.sh                                           # whole programs, against LLVM
+./compare.sh x86_64-pc-windows-gnu wine                # the same for Windows
 ```
 
 To change the hook, edit `codegen/target/source` and run `codegen/update-patch.sh`.
