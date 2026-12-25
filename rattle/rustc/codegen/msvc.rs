@@ -11,6 +11,7 @@
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{BlockArg, InstBuilder};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
+use cranelift_module::FuncOrDataId;
 
 use crate::prelude::*;
 use crate::rattle::CallSites;
@@ -112,13 +113,19 @@ impl Body<'_> {
         self.bcx.ins().iconst(types::I64, value)
     }
 
+    /// The source may declare the same function with types of its own, so the call is indirect.
     fn call(&mut self, name: &str, args: &[Value]) -> Value {
         let mut signature = self.module.make_signature();
         signature.params = vec![AbiParam::new(types::I64); args.len()];
         signature.returns = vec![AbiParam::new(types::I64)];
-        let callee = self.module.declare_function(name, Linkage::Import, &signature).unwrap();
+        let callee = match self.module.get_name(name) {
+            Some(FuncOrDataId::Func(known)) => known,
+            _ => self.module.declare_function(name, Linkage::Import, &signature).unwrap(),
+        };
         let callee = self.module.declare_func_in_func(callee, self.bcx.func);
-        let call = self.bcx.ins().call(callee, args);
+        let address = self.bcx.ins().func_addr(types::I64, callee);
+        let signature = self.bcx.import_signature(signature);
+        let call = self.bcx.ins().call_indirect(signature, address, args);
         self.bcx.inst_results(call)[0]
     }
 

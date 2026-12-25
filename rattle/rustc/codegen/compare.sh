@@ -11,7 +11,7 @@ target=${1:-x86_64-unknown-linux-gnu}
 runner=("${@:2}")
 folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT
-build=(rustc "+${RATTLE_TOOLCHAIN:-stable}" --edition 2021 --target "$target")
+build=(rustc "+${RATTLE_TOOLCHAIN:-$(<"$here/toolchain")}" --edition 2021 --target "$target")
 failed=0
 for program in "$here"/programs/*.rs; do
     name=$(basename "$program" .rs)

@@ -60,7 +60,7 @@ fn main() {
 fn inline(out: &mut String, rattle: &Path, file: &Path, source: &Source, all: &[&str], is_root: bool) {
     println!("cargo::rerun-if-changed={}", file.display());
     let text = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
-    let text = edited(rattle, file, text);
+    let text = edited(rattle, file, text.replace("\r\n", "\n"));
     let names: Vec<&str> = all
         .iter()
         .copied()

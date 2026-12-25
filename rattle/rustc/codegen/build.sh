@@ -4,12 +4,12 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-toolchain=${RATTLE_TOOLCHAIN:-stable}
+toolchain=${RATTLE_TOOLCHAIN:-$(<"$here/toolchain")}
 source=$(rustc "+$toolchain" --print sysroot)/lib/rustlib/rustc-src/rust/compiler/rustc_codegen_cranelift
 work=$here/target/source
 
 if [ ! -d "$source" ]; then
-    echo "The rustc-dev component is missing: rustup component add --toolchain $toolchain rustc-dev llvm-tools" >&2
+    echo "The rustc-dev component is missing: rustup toolchain install $toolchain --component rustc-dev,llvm-tools,rust-src" >&2
     exit 1
 fi
 

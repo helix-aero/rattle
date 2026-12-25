@@ -3,12 +3,14 @@
 This folder makes `rustc` compile ordinary Rust with Rattle's quick code generator. The Rust source stays as it is: rustc still parses, checks and expands it, with its macros, build scripts and crates, and Rattle writes the x86-64 code in place of LLVM.
 
 ```sh
-rustup component add rustc-dev llvm-tools rust-src
+rustup toolchain install 1.100.1 --component rustc-dev,llvm-tools,rust-src
 rustc/codegen/build.sh          # writes the backend and rustc-rattle to rustc/codegen/target
-RUSTC_WRAPPER=$PWD/rustc/codegen/target/rustc-rattle cargo build
+RUSTC_WRAPPER=$PWD/rustc/codegen/target/rustc-rattle cargo +1.100.1 build
 ```
 
-`build.sh` uses the stable toolchain, or the one that `RATTLE_TOOLCHAIN` names. The backend only works with the toolchain that it was built with.
+The backend is a part of one version of rustc, which [`toolchain`](codegen/toolchain) names, and only works with that one. `hook.patch` has to be ported to use another.
+
+On Windows, run these commands in Git Bash with the `x86_64-pc-windows-msvc` toolchain.
 
 ## How it works
 
