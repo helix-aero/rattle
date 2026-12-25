@@ -39,7 +39,7 @@ A debug build of the HELIX flight planner, a workspace of 239 crates, for Linux 
 | From nothing | 534 s | 488 s | 286 to 312 s |
 | After an edit in a large crate | 8.8 to 9.8 s | 7.8 to 8.7 s | 9.0 to 10.8 s |
 
-These are one or two runs each. The gain is far from the one that Rattle has on its own programs, because rustc spends most of its time on its analysis, which stays.
+These are one or two runs each, and those of the last column are from an earlier version. The gain is far from the one that Rattle has on its own programs, because rustc spends most of its time on its analysis, which stays.
 
 ## What is proven
 
