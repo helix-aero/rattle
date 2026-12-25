@@ -679,7 +679,15 @@
 +}
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -73,11 +73,14 @@
+@@ -25,6 +25,7 @@
+ #[cfg(feature = "jit")]
+ extern crate rustc_structures;
+ extern crate rustc_symbol_mangling;
++extern crate rustc_structures;
+ extern crate rustc_target;
+ 
+ // This prevents duplicating functions and statics that are already part of the host rustc process.
+@@ -73,11 +74,14 @@
  mod optimize;
  mod pointer;
  mod pretty_clif;
