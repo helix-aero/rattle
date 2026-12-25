@@ -96,7 +96,7 @@ pub(crate) fn define_import(tcx: TyCtxt<'_>, module: &mut dyn Module, data_id: D
     let name = format!("__imp_{}", declaration.linkage_name(data_id));
     let import = module.declare_data(&name, Linkage::Export, false, false).unwrap();
     let mut data = DataDescription::new();
-    data.define_zeroinit(8);
+    data.define(vec![0; 8].into_boxed_slice());
     let target = module.declare_data_in_data(data_id, &mut data);
     data.write_data_addr(0, target, 0);
     data.set_align(8);
