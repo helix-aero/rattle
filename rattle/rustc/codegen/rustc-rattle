@@ -4,14 +4,15 @@
 #
 # For RUSTC_WRAPPER: cargo gives the path of rustc and then its arguments. Only the calls that
 # generate code get the backend. The unstable option behind it must not reach the build scripts,
-# which would take the toolchain for a nightly one.
+# which would take the toolchain for a nightly one. Cranelift's objects name each constant, and the
+# linker would keep millions of these names.
 set -euo pipefail
 
 backend=${RATTLE_BACKEND:-$(cd "$(dirname "$0")" && pwd)/target/librustc_codegen_rattle.so}
 for argument in "$@"; do
     case $argument in
         --emit=*link* | --emit=*obj*)
-            RUSTC_BOOTSTRAP=1 exec "$@" "-Zcodegen-backend=$backend"
+            RUSTC_BOOTSTRAP=1 exec "$@" "-Zcodegen-backend=$backend" -Clink-arg=-Wl,--discard-locals
             ;;
     esac
 done
