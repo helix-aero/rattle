@@ -16,7 +16,7 @@ failed=0
 for program in "$here"/programs/*.rs; do
     name=$(basename "$program" .rs)
     "${build[@]}" "$program" -o "$folder/llvm.exe"
-    "$here/rustc-rattle" "${build[@]}" --emit=link "$program" -o "$folder/rattle.exe"
+    "$here/target/rustc-rattle" "${build[@]}" --emit=link "$program" -o "$folder/rattle.exe"
     for backend in llvm rattle; do
         status=0
         "${runner[@]}" "$folder/$backend.exe" >"$folder/$backend.txt" 2>/dev/null || status=$?

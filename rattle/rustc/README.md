@@ -4,8 +4,8 @@ This folder makes `rustc` compile ordinary Rust with Rattle's quick code generat
 
 ```sh
 rustup component add rustc-dev llvm-tools rust-src
-rustc/codegen/build.sh          # writes rustc/codegen/target/librustc_codegen_rattle.so
-RUSTC_WRAPPER=$PWD/rustc/codegen/rustc-rattle cargo build
+rustc/codegen/build.sh          # writes the backend and rustc-rattle to rustc/codegen/target
+RUSTC_WRAPPER=$PWD/rustc/codegen/target/rustc-rattle cargo build
 ```
 
 `build.sh` uses the stable toolchain, or the one that `RATTLE_TOOLCHAIN` names. The backend only works with the toolchain that it was built with.
@@ -25,7 +25,7 @@ Rattle gets each function first. Cranelift compiles the few that Rattle refuses,
 
 LLVM still has two jobs:
 
-- **Crates that ask for optimization.** Rattle has no optimizer, so `rustc-rattle` leaves a crate to LLVM when its Cargo profile sets an `opt-level` other than 0. `RATTLE_OPTIMIZED=1` gives these crates to Rattle too.
+- **Crates that ask for optimization.** Rattle has no optimizer, so [`rustc-rattle`](codegen/rustc-rattle.rs) leaves a crate to LLVM when its Cargo profile sets an `opt-level` other than 0. `RATTLE_OPTIMIZED=1` gives these crates to Rattle too.
 - **Instructions that neither Rattle nor Cranelift knows.** [`vendor.rs`](codegen/vendor.rs) puts each such vendor intrinsic in a small function that LLVM compiles, along with C calls that pass floats to a function with any number of arguments.
 
 ## What is proven
@@ -42,7 +42,7 @@ The proofs in this repository are about Rattle's compiler, and they don't cover 
 
 - x86-64 only, for Linux and for Windows. On other targets every function goes to Cranelift.
 - Windows programs have only run under Wine, so far, and the MSVC ones with a small stand-in for Microsoft's C runtime. A panic is a C++ exception there: each function with cleanup catches it and throws it again ([`msvc.rs`](codegen/msvc.rs)).
-- On Windows, an exception skips the cleanup of a function that Cranelift compiles. The planner has none.
+- On Windows, an exception skips the cleanup of a function that Cranelift compiles.
 - The code needs a processor with AVX2, BMI1, BMI2, FMA, LZCNT and POPCNT.
 - There is no optimization: the backend is for debug builds.
 - Cranelift compiles functions with 128-bit atomics, arithmetic on vectors that aren't 128 bits long, and some vector instructions.

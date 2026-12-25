@@ -28,9 +28,16 @@ cp "$here"/{msvc,rattle,vendor,windows}.rs "$fresh/src/"
     fi
 done
 
+case $(uname -s) in
+    MINGW* | MSYS* | CYGWIN*) prefix= suffix=.dll program=.exe ;;
+    Darwin) prefix=lib suffix=.dylib program= ;;
+    *) prefix=lib suffix=.so program= ;;
+esac
 RUSTC_BOOTSTRAP=1 CARGO_TARGET_DIR=$here/target/build RUSTC_WRAPPER= \
     cargo "+$toolchain" build --release --manifest-path "$work/Cargo.toml" --features unwinding,inline_asm_sym
-backend=$here/target/librustc_codegen_rattle.so
-cp "$here/target/build/release/librustc_codegen_cranelift.so" "$backend.new"
+rustc "+$toolchain" --edition 2024 -O "$here/rustc-rattle.rs" -o "$here/target/new-rustc-rattle$program"
+mv "$here/target/new-rustc-rattle$program" "$here/target/rustc-rattle$program"
+backend=$here/target/${prefix}rustc_codegen_rattle$suffix
+cp "$here/target/build/release/${prefix}rustc_codegen_cranelift$suffix" "$backend.new"
 mv "$backend.new" "$backend"
-echo "$backend"
+echo "$here/target/rustc-rattle$program"
