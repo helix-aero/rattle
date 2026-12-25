@@ -30,6 +30,17 @@ LLVM still has two jobs:
 - **Crates that ask for optimization.** Rattle has no optimizer, so [`rustc-rattle`](codegen/rustc-rattle.rs) leaves a crate to LLVM when its Cargo profile sets an `opt-level` other than 0. `RATTLE_OPTIMIZED=1` gives these crates to Rattle too.
 - **Instructions that neither Rattle nor Cranelift knows.** [`vendor.rs`](codegen/vendor.rs) puts each such vendor intrinsic in a small function that LLVM compiles, along with C calls that pass floats to a function with any number of arguments.
 
+## Speed
+
+A debug build of the HELIX flight planner, a workspace of 239 crates, for Linux on 4 cores. The last column gives Rattle the 74 crates that ask for optimization too, which makes the program slower.
+
+| Build | LLVM | Rattle | Rattle, `RATTLE_OPTIMIZED=1` |
+|---|---|---|---|
+| From nothing | 534 s | 488 s | 286 to 312 s |
+| After an edit in a large crate | 8.8 to 9.8 s | 7.8 to 8.7 s | 9.0 to 10.8 s |
+
+These are one or two runs each. The gain is far from the one that Rattle has on its own programs, because rustc spends most of its time on its analysis, which stays.
+
 ## What is proven
 
 The proofs in this repository are about Rattle's compiler, and they don't cover a program that is compiled here.
@@ -50,6 +61,7 @@ The proofs in this repository are about Rattle's compiler, and they don't cover 
 - Cranelift compiles functions with 128-bit atomics, arithmetic on vectors that aren't 128 bits long, and some vector instructions.
 - Every atomic operation is sequentially consistent, which is stronger than what the source asks for.
 - A line in the debug information covers the code up to the end of a call. Backtraces are exact, and stepping through a function is coarse.
+- For MSVC, the PDB has the names and lines of the functions ([`codeview.rs`](codegen/codeview.rs)), and neither types nor variables.
 
 ## Finding a problem
 

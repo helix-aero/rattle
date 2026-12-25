@@ -126,9 +126,80 @@
      let symbol = func_id.as_u32();
      assert!(symbol & 1 << 31 == 0);
      Address::Symbol { symbol: symbol as usize, addend: 0 }
+@@ -23,6 +23,11 @@
+ 
+ impl DebugContext {
+     pub(crate) fn emit(&mut self, product: &mut ObjectProduct) {
++        if let Some(codeview) = self.codeview.take() {
++            codeview.emit(product);
++            return;
++        }
++
+         let unit_range_list_id = self.dwarf.unit.ranges.add(self.unit_range_list.clone());
+         let root = self.dwarf.unit.root();
+         let root = self.dwarf.unit.get_mut(root);
 --- a/src/debuginfo/line_info.rs
 +++ b/src/debuginfo/line_info.rs
-@@ -166,7 +166,20 @@
+@@ -11,6 +11,7 @@
+     SourceFileHashAlgorithm, hygiene,
+ };
+ 
++use crate::codeview::Row;
+ use crate::debuginfo::FunctionDebugContext;
+ use crate::debuginfo::emit::address_for_func;
+ use crate::prelude::*;
+@@ -95,6 +96,7 @@
+     pub(crate) fn add_source_file(&mut self, tcx: TyCtxt<'_>, source_file: &SourceFile) -> FileId {
+         let cache_key = (source_file.stable_id, source_file.src_hash);
+         *self.created_files.entry(cache_key).or_insert_with(|| {
++            let id = {
+             if self.embed_source && source_file.src.is_none() {
+                 tcx.sess.source_map().ensure_source_file_source_present(source_file);
+             }
+@@ -136,6 +138,11 @@
+                     line_program.add_file(dummy_file_name, dir_id, None)
+                 }
+             }
++            };
++            if let Some(codeview) = &mut self.codeview {
++                codeview.add_file(id, source_file);
++            }
++            id
+         })
+     }
+ }
+@@ -146,6 +153,30 @@
+         SourceLoc::new(u32::try_from(index).unwrap())
+     }
+ 
++    /// The first byte and the line of each piece of the code, and the size of the code.
++    pub(super) fn rows(&self, context: &Context) -> (Vec<Row>, CodeOffset) {
++        let (starts, size) = match context.compiled_code() {
++            Some(code) => {
++                let sorted = code.buffer.get_srclocs_sorted();
++                let starts = sorted.iter().map(|piece| (piece.start, piece.loc)).collect();
++                (starts, code.buffer.total_size())
++            }
++            None => {
++                let lines = crate::rattle::latest_lines();
++                (lines.starts, lines.size)
++            }
++        };
++        let rows = starts.into_iter().map(|(start, loc)| {
++            let (file, line, _) = if loc.is_default() {
++                self.function_source_loc
++            } else {
++                self.source_loc_set[loc.bits() as usize]
++            };
++            Row { start, file, line }
++        });
++        (rows.collect(), size)
++    }
++
+     pub(super) fn create_debug_lines(
+         &mut self,
+         debug_context: &mut DebugContext,
+@@ -166,7 +197,20 @@
  
          let mut func_end = 0;
  
@@ -152,16 +223,166 @@
              if !loc.is_default() {
 --- a/src/debuginfo/mod.rs
 +++ b/src/debuginfo/mod.rs
-@@ -28,7 +28,8 @@
+@@ -28,7 +28,9 @@
  pub(crate) use self::emit::{DebugReloc, DebugRelocName};
  pub(crate) use self::types::TypeDebugContext;
  pub(crate) use self::unwind::{EXCEPTION_HANDLER_CATCH, EXCEPTION_HANDLER_CLEANUP, UnwindContext};
 -use crate::debuginfo::emit::{address_for_data, address_for_func};
++use crate::codeview::CodeView;
 +use crate::debuginfo::emit::address_for_data;
 +pub(crate) use crate::debuginfo::emit::address_for_func;
  use crate::prelude::*;
  
  pub(crate) fn producer(sess: &Session) -> String {
+@@ -46,12 +48,14 @@
+     array_size_type: Option<UnitEntryId>,
+ 
+     embed_source: bool,
++    codeview: Option<CodeView>,
+ }
+ 
+ pub(crate) struct FunctionDebugContext {
+     entry_id: Option<UnitEntryId>,
+     function_source_loc: (FileId, u64, u64),
+     source_loc_set: IndexSet<(FileId, u64, u64)>,
++    name: String,
+ }
+ 
+ impl DebugContext {
+@@ -63,7 +67,6 @@
+     ) -> Option<Self> {
+         if tcx.sess.opts.debuginfo == DebugInfo::None
+             || force_disable_debuginfo
+-            || tcx.sess.target.options.is_like_windows
+         {
+             return None;
+         }
+@@ -110,6 +113,12 @@
+             .path(RemapPathScopeComponents::DEBUGINFO)
+             .to_string_lossy();
+ 
++        let codeview = tcx
++            .sess
++            .target
++            .is_like_msvc
++            .then(|| CodeView::new(producer.clone(), comp_dir.clone().into_owned()));
++
+         let (name, file_info) = match tcx.sess.local_crate_source_file() {
+             Some(path) => {
+                 let name =
+@@ -181,6 +190,7 @@
+             namespace_map: DefIdMap::default(),
+             array_size_type,
+             embed_source,
++            codeview,
+         })
+     }
+ 
+@@ -221,11 +231,21 @@
+     ) -> FunctionDebugContext {
+         let (file_id, line, column) = self.get_span_loc(tcx, function_span, function_span);
+ 
++        if self.codeview.is_some() {
++            return FunctionDebugContext {
++                entry_id: None,
++                function_source_loc: (file_id, line, column),
++                source_loc_set: IndexSet::new(),
++                name: qualified_name(tcx, instance),
++            };
++        }
++
+         if tcx.sess.opts.debuginfo == DebugInfo::LineTablesOnly {
+             return FunctionDebugContext {
+                 entry_id: None,
+                 function_source_loc: (file_id, line, column),
+                 source_loc_set: IndexSet::new(),
++                name: String::new(),
+             };
+         }
+ 
+@@ -292,6 +312,7 @@
+             entry_id: Some(entry_id),
+             function_source_loc: (file_id, line, column),
+             source_loc_set: IndexSet::new(),
++            name: String::new(),
+         }
+     }
+ 
+@@ -303,7 +324,7 @@
+         def_id: DefId,
+         data_id: DataId,
+     ) {
+-        if tcx.sess.opts.debuginfo == DebugInfo::LineTablesOnly {
++        if tcx.sess.opts.debuginfo == DebugInfo::LineTablesOnly || self.codeview.is_some() {
+             return;
+         }
+ 
+@@ -358,6 +379,28 @@
+     }
+ }
+ 
++/// The name that LLVM gives a function on MSVC, with the type in place of its inherent `impl`.
++fn qualified_name<'tcx>(tcx: TyCtxt<'tcx>, instance: Instance<'tcx>) -> String {
++    let def_id = instance.def_id();
++    let env = ty::TypingEnv::fully_monomorphized();
++    let mut name = String::new();
++    match tcx.inherent_impl_of_assoc(def_id) {
++        Some(block) => {
++            let args = instance.args.truncate_to(tcx, tcx.generics_of(block));
++            let owner = tcx.type_of(block).instantiate(tcx, args);
++            let owner = tcx.normalize_erasing_regions(env, owner);
++            name = type_names::compute_debuginfo_type_name(tcx, owner, true);
++            name.push_str("::");
++            type_names::push_item_name(tcx, def_id, false, &mut name);
++        }
++        None => type_names::push_item_name(tcx, def_id, true, &mut name),
++    }
++    let generics = tcx.generics_of(tcx.typeck_root_def_id(def_id));
++    let args = Unnormalized::new_wip(instance.args.truncate_to(tcx, generics));
++    type_names::push_generic_args(tcx, tcx.normalize_erasing_regions(env, args), &mut name);
++    name
++}
++
+ impl FunctionDebugContext {
+     pub(crate) fn finalize(
+         mut self,
+@@ -365,6 +408,12 @@
+         func_id: FuncId,
+         context: &Context,
+     ) {
++        if let Some(codeview) = &mut debug_context.codeview {
++            let (rows, size) = self.rows(context);
++            codeview.add_function(func_id, self.name, size, rows);
++            return;
++        }
++
+         let end = self.create_debug_lines(debug_context, func_id, context);
+ 
+         debug_context
+--- a/src/debuginfo/object.rs
++++ b/src/debuginfo/object.rs
+@@ -80,6 +80,8 @@
+                 }
+             }
+         };
++        let is_coff_section = self.object.format() == object::BinaryFormat::Coff
++            && matches!(reloc.name, DebugRelocName::Section(_));
+         self.object
+             .add_relocation(
+                 from.0,
+@@ -87,7 +89,11 @@
+                     offset: u64::from(reloc.offset),
+                     symbol,
+                     flags: RelocationFlags::Generic {
+-                        kind: reloc.kind,
++                        kind: if is_coff_section {
++                            object::RelocationKind::SectionOffset
++                        } else {
++                            reloc.kind
++                        },
+                         encoding: RelocationEncoding::Generic,
+                         size: reloc.size * 8,
+                     },
 --- a/src/debuginfo/unwind.rs
 +++ b/src/debuginfo/unwind.rs
 @@ -5,15 +5,17 @@
@@ -772,7 +993,15 @@
  extern crate rustc_target;
  
  // This prevents duplicating functions and statics that are already part of the host rustc process.
-@@ -73,11 +74,15 @@
+@@ -57,6 +58,7 @@
+ mod cast;
+ mod codegen_f16_f128;
+ mod codegen_i128;
++mod codeview;
+ mod common;
+ mod compiler_builtins;
+ mod config;
+@@ -73,11 +75,15 @@
  mod optimize;
  mod pointer;
  mod pretty_clif;
