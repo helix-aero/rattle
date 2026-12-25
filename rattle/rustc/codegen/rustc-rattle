@@ -14,15 +14,17 @@ set -euo pipefail
 backend=${RATTLE_BACKEND:-$(cd "$(dirname "$0")" && pwd)/target/librustc_codegen_rattle.so}
 generates=
 optimized=
+system=$(uname -s)
 for argument in "$@"; do
     case $argument in
         --emit=*link* | --emit=*obj*) generates=1 ;;
+        *-pc-windows-msvc) system=msvc ;;
         opt-level=0 | -Copt-level=0) optimized= ;;
         opt-level=* | -Copt-level=* | -O) optimized=1 ;;
     esac
 done
 if [ -n "$generates" ]; then
-    set -- "$@" -Clink-arg=-Wl,--discard-locals
+    [ "$system" != Linux ] || set -- "$@" -Clink-arg=-Wl,--discard-locals
     if [ -z "$optimized" ] || [ -n "${RATTLE_OPTIMIZED:-}" ]; then
         RUSTC_BOOTSTRAP=1 exec "$@" "-Zcodegen-backend=$backend"
     fi

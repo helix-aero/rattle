@@ -12,6 +12,7 @@ use object::write::Relocation;
 use object::{RelocationEncoding, RelocationFlags, RelocationKind, SectionKind};
 use rustc_structures::CrateType;
 
+use crate::msvc;
 use crate::prelude::*;
 
 const HAS_HANDLERS: u8 = 0b11 << 3;
@@ -43,6 +44,9 @@ impl Tables {
         if calls.is_some() {
             info[0] |= HAS_HANDLERS;
             self.personality.get_or_insert_with(|| {
+                if msvc::is_msvc(module) {
+                    return msvc::declare_handler(module);
+                }
                 let signature = module.make_signature();
                 module.declare_function("rust_eh_personality", Linkage::Import, &signature).unwrap()
             });

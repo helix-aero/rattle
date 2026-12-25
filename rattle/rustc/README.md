@@ -40,7 +40,8 @@ The proofs in this repository are about Rattle's compiler, and they don't cover 
 
 ## Limits
 
-- x86-64 Linux with ELF works. x86-64 Windows works with the GNU toolchain (`x86_64-pc-windows-gnu`) in small programs, and the MSVC one isn't supported yet. On other targets every function goes to Cranelift.
+- x86-64 only, for Linux and for Windows. On other targets every function goes to Cranelift.
+- Windows programs have only run under Wine, so far, and the MSVC ones with a small stand-in for Microsoft's C runtime. A panic is a C++ exception there: each function with cleanup catches it and throws it again ([`msvc.rs`](codegen/msvc.rs)).
 - On Windows, an exception skips the cleanup of the functions that Cranelift compiles.
 - The code needs a processor with AVX2, BMI1, BMI2, FMA, LZCNT and POPCNT.
 - There is no optimization: the backend is for debug builds.

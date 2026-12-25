@@ -94,6 +94,17 @@
              crate::pretty_clif::write_ir_file(
                  output_filenames,
                  &format!("{}.vcode", codegened_func.symbol_name),
+@@ -577,8 +582,9 @@
+             TerminatorKind::UnwindResume => {
+                 if cfg!(feature = "unwinding") {
+                     let exception_ptr = fx.bcx.use_var(fx.exception_slot);
++                    let is_msvc = crate::msvc::is_msvc(&*fx.module);
+                     fx.lib_call(
+-                        "_Unwind_Resume",
++                        if is_msvc { crate::msvc::RESUME } else { "_Unwind_Resume" },
+                         vec![AbiParam::new(fx.pointer_type)],
+                         vec![],
+                         &[exception_ptr],
 --- a/src/common.rs
 +++ b/src/common.rs
 @@ -298,6 +298,7 @@
@@ -169,7 +180,7 @@
  use super::object::WriteDebugInfo;
  use crate::prelude::*;
 +use crate::rattle::{CallSites, Frame};
-+use crate::windows;
++use crate::{msvc, windows};
  
  pub(crate) const EXCEPTION_HANDLER_CLEANUP: u32 = 0;
  pub(crate) const EXCEPTION_HANDLER_CATCH: u32 = 1;
@@ -222,7 +233,7 @@
      }
  
      pub(crate) fn add_function(
-@@ -137,109 +156,83 @@
+@@ -137,109 +156,87 @@
  
          match unwind_info {
              UnwindInfo::SystemV(unwind_info) => {
@@ -329,14 +340,14 @@
 -
 -                self.frame_table.add_fde(self.cie_id.unwrap(), fde);
 +                self.add_entry(module, unwind_info.to_fde(address_for_func(func_id)), call_sites);
-+            }
+             }
+-            UnwindInfo::WindowsX64(_) | UnwindInfo::WindowsArm64(_) => {
 +            UnwindInfo::WindowsX64(unwind_info) => {
 +                let mut info = vec![0; unwind_info.emit_size()];
 +                unwind_info.emit(&mut info);
 +                let size = context.compiled_code().unwrap().buffer.data().len() as u32;
 +                self.windows.add(module, func_id, size, info, None);
-             }
--            UnwindInfo::WindowsX64(_) | UnwindInfo::WindowsArm64(_) => {
++            }
 +            UnwindInfo::WindowsArm64(_) => {
                  // Windows does not have debug info for its unwind info.
              }
@@ -356,7 +367,11 @@
 +            return self.add_entry(module, frame.entry(func_id), call_sites);
 +        }
 +        if let Some(info) = frame.unwind_info() {
-+            let calls = table_of_calls(module, self.endian, call_sites);
++            let calls = if msvc::is_msvc(module) {
++                msvc::table_of_calls(&call_sites)
++            } else {
++                table_of_calls(module, self.endian, call_sites)
++            };
 +            self.windows.add(module, func_id, frame.size, info, calls);
 +        }
 +    }
@@ -397,7 +412,7 @@
          let mut eh_frame = EhFrame::from(super::emit::WriterRelocate::new(self.endian));
          self.frame_table.write_eh_frame(&mut eh_frame).unwrap();
  
-@@ -310,6 +303,64 @@
+@@ -310,6 +307,64 @@
      }
  }
  
@@ -638,7 +653,18 @@
              // FIXME actually do nontemporal stores if requested (but do not just emit MOVNT on x86;
              // see the LLVM backend for details)
              let dest = CPlace::for_ptr(Pointer::new(ptr), val.layout());
-@@ -1595,3 +1605,38 @@
+@@ -1457,6 +1467,10 @@
+                 fx.bcx.set_cold_block(catch_block);
+                 let exception = fx.bcx.append_block_param(catch_block, pointer_ty(fx.tcx));
+                 fx.bcx.ins().call_indirect(catch_fn_sig, catch_fn, &[data, exception]);
++                if crate::msvc::is_msvc(&*fx.module) {
++                    let params = vec![AbiParam::new(pointer_ty(fx.tcx))];
++                    fx.lib_call(crate::msvc::FREE, params, vec![], &[exception]);
++                }
+                 let layout = fx.layout_of(fx.tcx.types.bool);
+                 let ret_val = CValue::by_val(fx.bcx.ins().iconst(types::I8, 1), layout);
+                 ret.write_cvalue(fx, ret_val);
+@@ -1595,3 +1609,38 @@
      fx.bcx.ins().jump(ret_block, &[]);
      Ok(())
  }
@@ -687,10 +713,11 @@
  extern crate rustc_target;
  
  // This prevents duplicating functions and statics that are already part of the host rustc process.
-@@ -73,11 +74,14 @@
+@@ -73,11 +74,15 @@
  mod optimize;
  mod pointer;
  mod pretty_clif;
++mod msvc;
 +mod rattle;
  mod toolchain;
  mod unsize;
@@ -714,7 +741,7 @@
  use cranelift_module::{
      DataDescription, DataId, FuncId, FuncOrDataId, Linkage, Module, ModuleDeclarations,
      ModuleReloc, ModuleResult,
-@@ -9,22 +9,26 @@
+@@ -9,22 +9,27 @@
  use cranelift_object::{ObjectModule, ObjectProduct};
  
  use crate::UnwindContext;
@@ -739,11 +766,12 @@
  impl UnwindModule<ObjectModule> {
 -    pub(crate) fn finish(self) -> ObjectProduct {
 +    pub(crate) fn finish(mut self) -> ObjectProduct {
++        crate::msvc::define(&mut self);
 +        self.unwind_context.define_tables(&mut self.module);
          let mut product = self.module.finish();
          self.unwind_context.emit(&mut product);
          product
-@@ -34,12 +38,19 @@
+@@ -34,12 +39,19 @@
  #[cfg(feature = "jit")]
  impl UnwindModule<cranelift_jit::JITModule> {
      pub(crate) fn finalize_definitions(mut self) -> cranelift_jit::JITModule {
@@ -763,7 +791,7 @@
  impl<T: Module> Module for UnwindModule<T> {
      fn isa(&self) -> &dyn TargetIsa {
          self.module.isa()
-@@ -50,7 +61,7 @@
+@@ -50,7 +62,7 @@
      }
  
      fn get_name(&self, name: &str) -> Option<FuncOrDataId> {
@@ -772,7 +800,7 @@
      }
  
      fn target_config(&self) -> TargetFrontendConfig {
-@@ -63,7 +74,7 @@
+@@ -63,7 +75,7 @@
          linkage: Linkage,
          signature: &Signature,
      ) -> ModuleResult<FuncId> {
@@ -781,7 +809,7 @@
      }
  
      fn declare_anonymous_function(&mut self, signature: &Signature) -> ModuleResult<FuncId> {
-@@ -77,19 +88,46 @@
+@@ -77,19 +89,46 @@
          writable: bool,
          tls: bool,
      ) -> ModuleResult<DataId> {
