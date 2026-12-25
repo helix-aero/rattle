@@ -141,6 +141,17 @@ pub fn check(ty: Type) -> Result<()> {
     }
 }
 
+/// Whether a value of the type can at least be loaded, stored and passed on.
+fn check_moved(ty: Type) -> Result<()> {
+    let is_small = ty.is_vector() && matches!(ty.bytes(), 2 | 4 | 8);
+    if is_small || matches!(ty, types::F16 | types::F128) { Ok(()) } else { check(ty) }
+}
+
+/// The width at which a float or vector of at most 8 bytes goes between the kinds of registers.
+fn width_in_xmm(ty: Type) -> u8 {
+    width(ty).max(4)
+}
+
 pub fn width(ty: Type) -> u8 {
     ty.bytes() as u8
 }
@@ -178,7 +189,7 @@ impl<'a> Lowerer<'a> {
 
     pub fn give(&mut self, inst: Inst, held: Held) -> Result<()> {
         let result = self.func.dfg.first_result(inst);
-        check(self.ty(result))?;
+        check_moved(self.ty(result))?;
         self.values[result] = held;
         Ok(())
     }
@@ -200,7 +211,7 @@ impl<'a> Lowerer<'a> {
         let parameters = self.func.dfg.block_params(entry);
         let mut words = Vec::with_capacity(assignment.ways.len());
         for (way, &parameter) in assignment.ways.iter().zip(parameters) {
-            check(self.ty(parameter))?;
+            check_moved(self.ty(parameter))?;
             let is_float = abi::is_in_xmm(self.ty(parameter));
             match *way {
                 Way::One(slot) => {
@@ -227,7 +238,9 @@ impl<'a> Lowerer<'a> {
                 Way::One(Slot::Stack(_)) if ty.bytes() == 16 => {
                     one(self.join(words[0], words[1]))
                 }
-                Way::One(Slot::Stack(_)) if ty.is_float() => one(to_float(self.b, words[0], width(ty))),
+                Way::One(Slot::Stack(_)) if abi::is_in_xmm(ty) => {
+                    one(to_float(self.b, words[0], width_in_xmm(ty)))
+                }
                 Way::One(_) => one(words[0]),
                 Way::Two(..) => two(words[0], words[1]),
                 Way::Struct(..) => {
@@ -364,7 +377,7 @@ impl<'a> Lowerer<'a> {
         for &parameter in self.func.dfg.block_params(block) {
             let from = self.variables[parameter];
             if from.low != NONE {
-                check(self.ty(parameter))?;
+                check_moved(self.ty(parameter))?;
                 let low = self.b.get(from.low);
                 let high = if from.high == NONE { NONE } else { self.b.get(from.high) };
                 self.values[parameter] = two(low, high);
@@ -467,6 +480,16 @@ impl<'a> Lowerer<'a> {
         let ty = self.func.dfg.ctrl_typevar(inst);
         let operand = self.func.dfg.inst_args(inst).first().map(|&it| self.ty(it));
         let result = self.func.dfg.inst_results(inst).first().map(|&it| self.ty(it));
+        if let (Opcode::Bitcast, Some(from), Some(to)) = (data.opcode(), operand, result)
+            && (check(from).is_err() || check(to).is_err())
+        {
+            return self.recast_small(inst, from, to);
+        }
+        if let InstructionData::UnaryIeee16 { imm, .. } = data {
+            let word = self.number(imm.bits() as u64);
+            let value = to_float(self.b, word, 4);
+            return self.give(inst, one(value));
+        }
         let all = [Some(ty), operand, result];
         for ty in all.into_iter().flatten() {
             if !ty.is_invalid() {
@@ -481,6 +504,20 @@ impl<'a> Lowerer<'a> {
         } else {
             self.integer(inst, data)
         }
+    }
+
+    /// A bitcast between types of which at least one can only be moved.
+    fn recast_small(&mut self, inst: Inst, from: Type, to: Type) -> Result<()> {
+        check_moved(from)?;
+        check_moved(to)?;
+        let held = self.held(self.func.dfg.inst_args(inst)[0]);
+        let held = match (abi::is_in_xmm(from), abi::is_in_xmm(to)) {
+            (true, true) => held,
+            _ if from.bytes() == 16 => return Err(Unsupported::Case("a float of 128 bits as an integer")),
+            (true, false) => one(to_word(self.b, held.low, width_in_xmm(from))),
+            (false, _) => one(to_float(self.b, held.low, width_in_xmm(to))),
+        };
+        self.give(inst, held)
     }
 
     /// The word to compare with zero, at the type's `wide` width.
@@ -675,8 +712,8 @@ impl<'a> Lowerer<'a> {
                     front.push((slot, low, false));
                     front.push((Slot::Stack(at + 1), high, false));
                 }
-                Way::One(slot @ Slot::Stack(_)) if ty.is_float() => {
-                    let word = to_word(self.b, held.low, width(ty));
+                Way::One(slot @ Slot::Stack(_)) if abi::is_in_xmm(ty) => {
+                    let word = to_word(self.b, held.low, width_in_xmm(ty));
                     front.push((slot, word, false));
                 }
                 Way::One(slot) if abi::is_in_xmm(ty) => front.push((slot, held.low, true)),
@@ -718,7 +755,7 @@ impl<'a> Lowerer<'a> {
         }
         let mut results = Vec::with_capacity(ways.len());
         for (way, result) in ways.iter().zip(&signature.returns) {
-            check(result.value_type)?;
+            check_moved(result.value_type)?;
             let is_float = abi::is_in_xmm(result.value_type);
             results.push(match *way {
                 Way::Two(low, high) => {
@@ -798,7 +835,7 @@ impl<'a> Lowerer<'a> {
 
     fn load(&mut self, inst: Inst, opcode: Opcode, pointer: Value, offset: i64) -> Result<()> {
         let ty = self.ty(self.func.dfg.first_result(inst));
-        check(ty)?;
+        check_moved(ty)?;
         let from = address::advance(self.b, address::address(self.b, pointer), offset as u64);
         let (width, is_signed) = match opcode {
             Opcode::Load if ty.bytes() == 16 && ty != types::I128 => {
@@ -811,7 +848,12 @@ impl<'a> Lowerer<'a> {
                 let high = address::load(self.b, next, 8, false);
                 return self.give(inst, two(low, high));
             }
-            Opcode::Load if ty.is_float() => {
+            Opcode::Load if abi::is_in_xmm(ty) && ty.bytes() == 2 => {
+                let word = address::load(self.b, from, 2, false);
+                let value = to_float(self.b, word, 4);
+                return self.give(inst, one(value));
+            }
+            Opcode::Load if abi::is_in_xmm(ty) => {
                 let value = address::load_float(self.b, from, width(ty));
                 return self.give(inst, one(value));
             }
@@ -830,7 +872,7 @@ impl<'a> Lowerer<'a> {
 
     fn store(&mut self, opcode: Opcode, value: ir::Value, pointer: Value, offset: i64) -> Result<()> {
         let (ty, held) = (self.ty(value), self.held(value));
-        check(ty)?;
+        check_moved(ty)?;
         let to = address::advance(self.b, address::address(self.b, pointer), offset as u64);
         match opcode {
             Opcode::Store if ty == types::I128 => {
@@ -839,6 +881,10 @@ impl<'a> Lowerer<'a> {
                 address::store(self.b, next, 8, held.high);
             }
             Opcode::Store if ty.bytes() == 16 => whole::store(self.b, to, held.low),
+            Opcode::Store if abi::is_in_xmm(ty) && ty.bytes() == 2 => {
+                let word = to_word(self.b, held.low, 4);
+                address::store(self.b, to, 2, word);
+            }
             Opcode::Store => address::store(self.b, to, width(ty), held.low),
             Opcode::Istore8 => address::store(self.b, to, 1, held.low),
             Opcode::Istore16 => address::store(self.b, to, 2, held.low),

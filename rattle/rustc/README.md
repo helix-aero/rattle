@@ -38,7 +38,7 @@ The proofs in this repository are about Rattle's compiler, and they don't cover 
 - Only x86-64 Linux with ELF works. On other targets every function goes to Cranelift.
 - The code needs a processor with AVX2, BMI1, BMI2, FMA, LZCNT and POPCNT.
 - There is no optimization: the backend is for debug builds, and `opt-level` changes nothing in what Rattle writes.
-- Cranelift compiles functions with 16-bit or 128-bit floats, 128-bit atomics, vectors that aren't 128 bits long, and some vector instructions.
+- Cranelift compiles functions with 128-bit atomics, arithmetic on vectors that aren't 128 bits long, and some vector instructions.
 - Every atomic operation is sequentially consistent, which is stronger than what the source asks for.
 - A line in the debug information covers the code up to the end of a call. Backtraces are exact, and stepping through a function is coarse.
 

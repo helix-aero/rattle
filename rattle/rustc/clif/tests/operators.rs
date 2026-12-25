@@ -266,15 +266,32 @@ fn lanes() {
         for name in ["fneg", "fabs", "sqrt"] {
             t.all(&[ty], &[ty], &format!("v20 = {name} v10"));
         }
-        for cond in ["eq", "ne", "lt", "le", "gt", "ge"] {
+        for cond in ["eq", "ne", "lt", "le", "gt", "ge", "ord", "uno", "ult", "ule", "ugt", "uge"] {
             t.all(&[ty, ty], &[if ty == "f32x4" { "i32x4" } else { "i64x2" }], &format!("v20 = fcmp {cond} v10, v11"));
         }
         t.all(&[ty, ty, ty], &[ty], "v20 = fma v10, v11, v12");
+        for name in ["floor", "ceil", "trunc"] {
+            t.check(&[ty], &[ty], &format!("v20 = {name} v10"), nan);
+        }
     }
+    t.all(&["f32x4"], &["i32x4"], "v20 = x86_cvtt2dq.i32x4 v10");
     for it in &t.missing {
         println!("missing: {it}");
     }
     t.finish(&["lanes of this width"]);
+}
+
+#[test]
+fn types_that_are_only_moved() {
+    let mut t = Tester::new();
+    for (ty, word) in [("f16", "i16"), ("i8x2", "i16"), ("i8x4", "i32"), ("i16x2", "i32"), ("i8x8", "i64"), ("f32x2", "i64")] {
+        let order = if ty == "f16" { "" } else { "little " };
+        t.all(&[ty], &[ty], "v20 -> v10");
+        t.all(&[ty], &[word], &format!("v20 = bitcast.{word} {order}v10"));
+        t.all(&[word], &[ty], &format!("v20 = bitcast.{ty} {order}v10"));
+    }
+    t.all(&["f128"], &["i8x16"], "v20 = bitcast.i8x16 little v10");
+    t.finish(&[]);
 }
 
 #[test]

@@ -5,7 +5,7 @@
 
 use crate::Unsupported;
 use crate::lower::{Lowerer, Result, one, two, width};
-use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
+use cranelift_codegen::ir::condcodes::{CondCode, FloatCC, IntCC};
 use cranelift_codegen::ir::{Inst, InstructionData, Opcode, Type, types};
 use rattle_flat::flat_ir::*;
 use rattle_flat::quick::fold::arithmetic::{alu, shift_by};
@@ -64,6 +64,13 @@ impl Lowerer<'_> {
                     let bits = broadcast(self.b, width(lane), bits);
                     lanes(self.b, operator, 8, self.word(value), bits)
                 }
+                Opcode::X86Cvtt2dq => {
+                    let value = self.word(value);
+                    self.plain(LANE_SINGLES_TO_INTS, types::F32X4, value, value)?
+                }
+                Opcode::Floor => self.plain(LANE_FLOAT_DOWN, result, self.word(value), self.word(value))?,
+                Opcode::Ceil => self.plain(LANE_FLOAT_UP, result, self.word(value), self.word(value))?,
+                Opcode::Trunc => self.plain(LANE_FLOAT_TO_ZERO, result, self.word(value), self.word(value))?,
                 Opcode::Sqrt => self.plain(LANE_FLOAT_ROOT, result, self.word(value), self.word(value))?,
                 _ => return Err(Unsupported::Instruction(opcode)),
             },
@@ -184,6 +191,11 @@ impl Lowerer<'_> {
 
     fn compare_float_lanes(&mut self, ty: Type, cond: FloatCC, left: Value, right: Value) -> Result<Value> {
         let at = width(ty.lane_type());
+        if cond == FloatCC::Ordered {
+            let first = lanes(self.b, LANE_FLOAT_EQUAL, at, left, left);
+            let second = lanes(self.b, LANE_FLOAT_EQUAL, at, right, right);
+            return Ok(lanes(self.b, LANE_AND, 8, first, second));
+        }
         let (operator, first, second) = match cond {
             FloatCC::Equal => (LANE_FLOAT_EQUAL, left, right),
             FloatCC::NotEqual => (LANE_FLOAT_NOT_EQUAL, left, right),
@@ -191,7 +203,14 @@ impl Lowerer<'_> {
             FloatCC::LessThanOrEqual => (LANE_FLOAT_LESS_OR_EQUAL, left, right),
             FloatCC::GreaterThan => (LANE_FLOAT_LESS, right, left),
             FloatCC::GreaterThanOrEqual => (LANE_FLOAT_LESS_OR_EQUAL, right, left),
-            _ => return Err(Unsupported::Case("an unordered comparison of lanes")),
+            FloatCC::OrderedNotEqual | FloatCC::UnorderedOrEqual => {
+                return Err(Unsupported::Case("a comparison of lanes without an instruction"));
+            }
+            _ => {
+                let opposite = self.compare_float_lanes(ty, cond.complement(), left, right)?;
+                let ones = self.ones();
+                return Ok(lanes(self.b, LANE_XOR, 8, opposite, ones));
+            }
         };
         Ok(lanes(self.b, operator, at, first, second))
     }
