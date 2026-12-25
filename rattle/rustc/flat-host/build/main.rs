@@ -56,11 +56,19 @@ fn main() {
     std::fs::write(to, out).unwrap();
 }
 
+/// Git for Windows can write a symbolic link as a file that holds its target.
+fn read(file: &Path) -> String {
+    let text = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    if text.ends_with(".rt") && !text.contains('\n') {
+        return read(&file.with_file_name(text));
+    }
+    text.replace("\r\n", "\n")
+}
+
 /// Appends a file, with each `mod name;` replaced by that module's text.
 fn inline(out: &mut String, rattle: &Path, file: &Path, source: &Source, all: &[&str], is_root: bool) {
     println!("cargo::rerun-if-changed={}", file.display());
-    let text = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
-    let text = edited(rattle, file, text.replace("\r\n", "\n"));
+    let text = edited(rattle, file, read(file));
     let names: Vec<&str> = all
         .iter()
         .copied()
