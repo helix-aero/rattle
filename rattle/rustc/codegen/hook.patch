@@ -35,6 +35,34 @@
      self::returning::codegen_with_call_return_arg(fx, &fn_abi.ret, ret_place, |fx, return_ptr| {
          let mut call_args = return_ptr
              .into_iter()
+--- a/src/abi/returning.rs
++++ b/src/abi/returning.rs
+@@ -76,8 +76,11 @@
+             ret_place.write_cvalue(fx, CValue::by_val(ret_val, ret_arg_abi.layout));
+         }
+         PassMode::Pair(_, _) => {
+-            let ret_val_a = results[0];
+-            let ret_val_b = results[1];
++            let BackendRepr::ScalarPair { a, b, .. } = ret_arg_abi.layout.backend_repr else {
++                unreachable!()
++            };
++            let ret_val_a = received(fx, results[0], a);
++            let ret_val_b = received(fx, results[1], b);
+             ret_place
+                 .write_cvalue(fx, CValue::by_val_pair(ret_val_a, ret_val_b, ret_arg_abi.layout));
+         }
+@@ -99,6 +102,11 @@
+     }
+ }
+ 
++/// LLVM returns the `bool`s of a pair as `i1`s, and leaves the other bits of their registers undefined.
++fn received(fx: &mut FunctionCx<'_, '_, '_>, value: Value, scalar: Scalar) -> Value {
++    if scalar.is_bool() { fx.bcx.ins().band_imm_u(value, 1) } else { value }
++}
++
+ /// Codegen a return instruction with the right return value(s) if any.
+ pub(crate) fn codegen_return(fx: &mut FunctionCx<'_, '_, '_>) {
+     match fx.fn_abi.ret.mode {
 --- a/src/base.rs
 +++ b/src/base.rs
 @@ -31,6 +31,7 @@

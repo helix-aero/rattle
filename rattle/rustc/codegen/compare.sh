@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # compare.sh [<target> [<runner>...]]: builds each of the programs with Rattle and with LLVM, and
-# compares what they print and their exit codes.
+# compares what they print and their exit codes. They can use the crate `optimized`, which LLVM
+# compiles in both cases.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -12,6 +13,8 @@ runner=("${@:2}")
 folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT
 build=(rustc "+${RATTLE_TOOLCHAIN:-$(<"$here/toolchain")}" --edition 2021 --target "$target")
+"${build[@]}" -O --crate-type rlib "$here/programs/optimized/lib.rs" --crate-name optimized --out-dir "$folder"
+build+=(--extern "optimized=$folder/liboptimized.rlib")
 failed=0
 for program in "$here"/programs/*.rs; do
     name=$(basename "$program" .rs)
