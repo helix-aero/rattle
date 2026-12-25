@@ -331,6 +331,14 @@
  mod unwind_module;
 --- a/src/unwind_module.rs
 +++ b/src/unwind_module.rs
+@@ -1,6 +1,6 @@
+ use cranelift_codegen::Context;
+ use cranelift_codegen::control::ControlPlane;
+-use cranelift_codegen::ir::Signature;
++use cranelift_codegen::ir::{FuncRef, Function, GlobalValue, GlobalValueData, Signature};
+ use cranelift_codegen::isa::{TargetFrontendConfig, TargetIsa};
+ use cranelift_module::{
+     DataDescription, DataId, FuncId, FuncOrDataId, Linkage, Module, ModuleDeclarations,
 @@ -9,22 +9,25 @@
  use cranelift_object::{ObjectModule, ObjectProduct};
  
@@ -397,7 +405,7 @@
      }
  
      fn declare_anonymous_function(&mut self, signature: &Signature) -> ModuleResult<FuncId> {
-@@ -77,7 +87,7 @@
+@@ -77,19 +87,43 @@
          writable: bool,
          tls: bool,
      ) -> ModuleResult<DataId> {
@@ -406,7 +414,32 @@
      }
  
      fn declare_anonymous_data(&mut self, writable: bool, tls: bool) -> ModuleResult<DataId> {
-@@ -90,6 +100,10 @@
+         self.module.declare_anonymous_data(writable, tls)
+     }
+ 
++    // An ELF shared library has to reach what it exports through the global offset table, since
++    // another library may take the name's place.
++    fn declare_func_in_func(&mut self, func_id: FuncId, func: &mut Function) -> FuncRef {
++        let reference = self.module.declare_func_in_func(func_id, func);
++        if self.declarations().get_function_decl(func_id).linkage == Linkage::Export {
++            func.dfg.ext_funcs[reference].colocated = false;
++        }
++        reference
++    }
++
++    fn declare_data_in_func(&self, data: DataId, func: &mut Function) -> GlobalValue {
++        let value = self.module.declare_data_in_func(data, func);
++        if self.declarations().get_data_decl(data).linkage == Linkage::Export
++            && let GlobalValueData::Symbol { colocated, .. } = &mut func.global_values[value]
++        {
++            *colocated = false;
++        }
++        value
++    }
++
+     fn define_function_with_control_plane(
+         &mut self,
+         func: FuncId,
          ctx: &mut Context,
          ctrl_plane: &mut ControlPlane,
      ) -> ModuleResult<()> {
