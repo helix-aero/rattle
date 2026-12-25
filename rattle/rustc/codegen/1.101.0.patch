@@ -1,0 +1,562 @@
+--- a/rattle/rustc/clif/Cargo.lock
++++ b/rattle/rustc/clif/Cargo.lock
+@@ -31,27 +31,27 @@
+ 
+ [[package]]
+ name = "cranelift-assembler-x64"
+-version = "0.135.12"
++version = "0.137.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "3e47c69ebe7c131d863ea4c02108172896eda698e6c6860209d87bf99a2ab9b6"
++checksum = "20475465ce390e487927632b78f47dd9d6a6a8731dbf5c1e035018ea85eff5a9"
+ dependencies = [
+  "cranelift-assembler-x64-meta",
+ ]
+ 
+ [[package]]
+ name = "cranelift-assembler-x64-meta"
+-version = "0.135.12"
++version = "0.137.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "4454f050afe9e7ffed5e8ccd672fed5a5a1ed1b23276f0c67d24387321ad65d2"
++checksum = "e0524952e1d39721dc2c13804bd0422addfcaab232df4e675030702ce8c589fc"
+ dependencies = [
+  "cranelift-srcgen",
+ ]
+ 
+ [[package]]
+ name = "cranelift-bforest"
+-version = "0.135.0"
++version = "0.137.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b86c34ae183cf2410318f899648fe1ef6ab9148486e7b938d7b4d814e61dafc9"
++checksum = "47784bc3c4b57c0182bb8ff04aae5d5f5fc6bae8ba26b1212c9a659b90dab84e"
+ dependencies = [
+  "cranelift-entity",
+  "wasmtime-internal-core",
+@@ -59,18 +59,18 @@
+ 
+ [[package]]
+ name = "cranelift-bitset"
+-version = "0.135.0"
++version = "0.137.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "415f1a12668869e16ac3b66a729fb8cce8bbe6e50e68d1fa0142acd0c9c05f0c"
++checksum = "e13d120406f713dbce1940751e77bbb14daad1261379b7200c19285953e79a1d"
+ dependencies = [
+  "wasmtime-internal-core",
+ ]
+ 
+ [[package]]
+ name = "cranelift-codegen"
+-version = "0.135.0"
++version = "0.137.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "73eecedc85ffca4f34dbe197c6545c8ade6579a61352457936f53c3bffa6353b"
++checksum = "a53dbec33ff86909e44be6f0ec2d17841aa38b931013707c9fc7279f1f0e5760"
+ dependencies = [
+  "bumpalo",
+  "cranelift-assembler-x64",
+@@ -96,9 +96,9 @@
+ 
+ [[package]]
+ name = "cranelift-codegen-meta"
+-version = "0.135.0"
++version = "0.137.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "66834005198c3e9e3d89cd69cf1541419402ab75250afbeaa3128db6d5254025"
++checksum = "42295b38e9182954cb32a71812e3d64d66a90efc0a2ababb73e465ad4a1efccf"
+ dependencies = [
+  "cranelift-assembler-x64-meta",
+  "cranelift-codegen-shared",
+@@ -109,24 +109,24 @@
+ 
+ [[package]]
+ name = "cranelift-codegen-shared"
+-version = "0.135.12"
++version = "0.137.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "bd40b8bc093a0e602e96007dfb922d667030a750244dbb090f9eb04016f5d476"
++checksum = "6f89939fcd7d8d0049449f77eb0d6346d15f8a395505fc5d60ced4a8bf6077e0"
+ 
+ [[package]]
+ name = "cranelift-control"
+-version = "0.135.12"
++version = "0.137.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "6f433530f5a1d466da7c142745460ca58730157b621d854e3b6e5362024b6961"
++checksum = "7ecba8a21b0195975ecbd0db79de93bbc04237107a84c459997a5ad73fa69353"
+ dependencies = [
+  "arbitrary",
+ ]
+ 
+ [[package]]
+ name = "cranelift-entity"
+-version = "0.135.0"
++version = "0.137.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "4f016b6f87b1a46a3f5df59b82d88bb352bf2fa6d7868875dfc4d6b65de5242d"
++checksum = "903c6592c7d600c251d20929f143543b7303ac70b072ad3394d65b29caf56f69"
+ dependencies = [
+  "cranelift-bitset",
+  "wasmtime-internal-core",
+@@ -134,15 +134,15 @@
+ 
+ [[package]]
+ name = "cranelift-isle"
+-version = "0.135.0"
++version = "0.137.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "f00258ff3d37f52ed731df679205e66175c728846dbde186ee20e93973d12ee7"
++checksum = "b1c5809e8636a37e5a25ecc35242d33d6e7391c49b67488b83446e2898af2a2f"
+ 
+ [[package]]
+ name = "cranelift-reader"
+-version = "0.135.0"
++version = "0.137.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8542e09d1d01b7455d6d38f053905a78d2eaab9327081eeaa077f1b18d8cb367"
++checksum = "89f6e80143235e2b8762c0346d792232acfb6a746667213e1ab33fff0537086b"
+ dependencies = [
+  "anyhow",
+  "cranelift-codegen",
+@@ -152,9 +152,9 @@
+ 
+ [[package]]
+ name = "cranelift-srcgen"
+-version = "0.135.12"
++version = "0.137.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8c69d2f8978c83c433dd156570a5511469bd0df0d70767fee51322c3a838c0b5"
++checksum = "c5653ff7634b55963190c93f9cf5580810fdae3f59d483e9fcbdcb74dafe9ead"
+ 
+ [[package]]
+ name = "equivalent"
+@@ -240,9 +240,9 @@
+ 
+ [[package]]
+ name = "pulley-interpreter"
+-version = "48.0.0"
++version = "50.0.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c455b90365c6c8fc95da08bfdb50090dc0ce5c77ce2585025d12370dbb2a7b14"
++checksum = "6af498fa3ca312fe5a07178757781059b75a331f24d53aeb3706e51ad73317bd"
+ dependencies = [
+  "cranelift-bitset",
+  "log",
+@@ -251,13 +251,13 @@
+ 
+ [[package]]
+ name = "pulley-macros"
+-version = "48.0.0"
++version = "50.0.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "92e6c1756d5b8ce2a6353593fc15a21ffbfbc7c030f0ea02eb53d61aa4121c07"
++checksum = "f0ba9959a3a286b7a2fb16466b7d1a804a117f81a98b7ac6d86cabd5ba037f3d"
+ dependencies = [
+  "proc-macro2",
+  "quote",
+- "syn 2.0.119",
++ "syn",
+ ]
+ 
+ [[package]]
+@@ -328,7 +328,7 @@
+ dependencies = [
+  "proc-macro2",
+  "quote",
+- "syn 3.0.10",
++ "syn",
+ ]
+ 
+ [[package]]
+@@ -345,17 +345,6 @@
+ 
+ [[package]]
+ name = "syn"
+-version = "2.0.119"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297"
+-dependencies = [
+- "proc-macro2",
+- "quote",
+- "unicode-ident",
+-]
+-
+-[[package]]
+-name = "syn"
+ version = "3.0.10"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
+@@ -379,9 +368,9 @@
+ 
+ [[package]]
+ name = "wasmtime-internal-core"
+-version = "48.0.0"
++version = "50.0.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2c01c81d781512e17b38c3a76ca9aa2564bc3f9fd8ff6ffc77ba3e1c290d488a"
++checksum = "83d4ac46034b149aed44335595402503094a04e3b70d0cff8c169d83437318b8"
+ dependencies = [
+  "hashbrown 0.17.2",
+  "libm",
+--- a/rattle/rustc/clif/Cargo.toml
++++ b/rattle/rustc/clif/Cargo.toml
+@@ -7,11 +7,11 @@
+ 
+ [dependencies]
+ rattle-flat = { path = "../flat-host" }
+-cranelift-codegen = { version = "=0.135.0", default-features = false, features = ["std", "x86", "unwind"] }
++cranelift-codegen = { version = "=0.137.0", default-features = false, features = ["std", "x86", "unwind"] }
+ 
+ [dev-dependencies]
+-cranelift-codegen = { version = "=0.135.0", default-features = false, features = ["std", "x86", "unwind", "all-arch"] }
+-cranelift-reader = "=0.135.0"
++cranelift-codegen = { version = "=0.137.0", default-features = false, features = ["std", "x86", "unwind", "all-arch"] }
++cranelift-reader = "=0.137.0"
+ 
+ [workspace]
+ 
+--- a/rattle/rustc/clif/tests/common/mod.rs
++++ b/rattle/rustc/clif/tests/common/mod.rs
+@@ -11,7 +11,7 @@
+ use cranelift_codegen::isa::{self, OwnedTargetIsa};
+ use cranelift_codegen::settings::{self, Configurable};
+ use cranelift_codegen::binemit::Reloc;
+-use cranelift_codegen::FinalizedRelocTarget;
++use cranelift_codegen::RelocTarget;
+ use cranelift_codegen::ir::ExternalName;
+ use rattle_clif::{Backend, How, Target, Unsupported, compile};
+ 
+@@ -153,7 +153,7 @@
+         .iter()
+         .map(|it| {
+             assert!(matches!(it.kind, Reloc::X86CallPCRel4 | Reloc::X86PCRel4), "{:?}", it.kind);
+-            let FinalizedRelocTarget::ExternalName(name) = &it.target else {
++            let RelocTarget::ExternalName(name) = &it.target else {
+                 panic!()
+             };
+             (it.offset, How::Distance, index_of(name), it.addend)
+--- a/rattle/rustc/codegen/hook.patch
++++ b/rattle/rustc/codegen/hook.patch
+@@ -65,7 +65,7 @@
+      match fx.fn_abi.ret.mode {
+ --- a/src/base.rs
+ +++ b/src/base.rs
+-@@ -31,6 +31,7 @@
++@@ -30,6 +30,7 @@
+      clif_comments: CommentWriter,
+      func_debug_cx: Option<FunctionDebugContext>,
+      inline_asm: String,
+@@ -73,7 +73,7 @@
+  }
+  
+  pub(crate) fn codegen_fn<'tcx>(
+-@@ -118,6 +119,7 @@
++@@ -117,6 +118,7 @@
+          clif_comments,
+          inline_asm: String::new(),
+          inline_asm_index: 0,
+@@ -81,7 +81,7 @@
+      };
+  
+      tcx.prof.generic_activity("codegen clif ir").run(|| codegen_fn_body(&mut fx, start_block));
+-@@ -129,6 +131,7 @@
++@@ -128,6 +130,7 @@
+      let clif_comments = fx.clif_comments;
+      let func_debug_cx = fx.func_debug_cx;
+      let inline_asm = fx.inline_asm;
+@@ -89,7 +89,7 @@
+  
+      fx.constants_cx.finalize(fx.tcx, &mut *fx.module);
+  
+-@@ -146,7 +149,7 @@
++@@ -145,7 +148,7 @@
+      // Verify function
+      verify_func(tcx, &clif_comments, &func);
+  
+@@ -98,7 +98,7 @@
+  }
+  
+  pub(crate) fn compile_fn(
+-@@ -158,12 +161,14 @@
++@@ -157,12 +160,14 @@
+      module: &mut dyn Module,
+      debug_context: Option<&mut DebugContext>,
+      global_asm: &mut String,
+@@ -113,7 +113,7 @@
+  
+      // Store function in context
+      let context = cached_context;
+-@@ -240,7 +245,7 @@
++@@ -239,7 +244,7 @@
+              &clif_comments,
+          );
+  
+@@ -122,7 +122,7 @@
+              crate::pretty_clif::write_ir_file(
+                  output_filenames,
+                  &format!("{}.vcode", codegened_func.symbol_name),
+-@@ -577,8 +582,9 @@
++@@ -576,8 +581,9 @@
+              TerminatorKind::UnwindResume => {
+                  if cfg!(feature = "unwinding") {
+                      let exception_ptr = fx.bcx.use_var(fx.exception_slot);
+@@ -135,7 +135,7 @@
+                          &[exception_ptr],
+ --- a/src/common.rs
+ +++ b/src/common.rs
+-@@ -298,6 +298,7 @@
++@@ -299,6 +299,7 @@
+  
+      pub(crate) inline_asm: String,
+      pub(crate) inline_asm_index: u32,
+@@ -205,7 +205,7 @@
+ +        let (starts, size) = match context.compiled_code() {
+ +            Some(code) => {
+ +                let sorted = code.buffer.get_srclocs_sorted();
+-+                let starts = sorted.iter().map(|piece| (piece.start, piece.loc)).collect();
+++                let starts = sorted.iter().map(|piece| (piece.start, piece.loc.as_abs())).collect();
+ +                (starts, code.buffer.total_size())
+ +            }
+ +            None => {
+@@ -247,8 +247,8 @@
+ +            return lines.size;
+ +        };
+          for &MachSrcLoc { start, end, loc } in mcr.buffer.get_srclocs_sorted() {
++             let loc = loc.as_abs();
+              debug_context.dwarf.unit.line_program.row().address_offset = u64::from(start);
+-             if !loc.is_default() {
+ --- a/src/debuginfo/mod.rs
+ +++ b/src/debuginfo/mod.rs
+ @@ -28,7 +28,9 @@
+@@ -477,12 +477,12 @@
+ +            plain_cie_id,
+ +            tables: Vec::new(),
+ +            tables_id: None,
+-+            windows: windows::Tables::default(),
+++            windows: windows::Tables::new(eh_personality),
+ +        }
+      }
+  
+      pub(crate) fn add_function(
+-@@ -137,109 +156,87 @@
++@@ -137,102 +156,87 @@
+  
+          match unwind_info {
+              UnwindInfo::SystemV(unwind_info) => {
+@@ -521,26 +521,19 @@
+ -                        }
+ -                        for &handler in call_site.exception_handlers {
+ -                            match handler {
+--                                FinalizedMachExceptionHandler::Tag(tag, landingpad) => {
+--                                    match tag.as_u32() {
+--                                        EXCEPTION_HANDLER_CLEANUP => {
+--                                            gcc_except_table_data.call_sites.0.push(CallSite {
+--                                                start: u64::from(call_site.ret_addr - 1),
+--                                                length: 1,
+--                                                landing_pad: u64::from(landingpad),
+--                                                action_entry: None,
+--                                            })
+--                                        }
+--                                        EXCEPTION_HANDLER_CATCH => {
+--                                            gcc_except_table_data.call_sites.0.push(CallSite {
+--                                                start: u64::from(call_site.ret_addr - 1),
+--                                                length: 1,
+--                                                landing_pad: u64::from(landingpad),
+--                                                action_entry: Some(catch_action),
+--                                            })
+--                                        }
++-                                MachExceptionHandler::Tag(tag, landingpad) => {
++-                                    let landing_pad = u64::from(landingpad.as_offset());
++-                                    let action_entry = match tag.as_u32() {
++-                                        EXCEPTION_HANDLER_CLEANUP => None,
++-                                        EXCEPTION_HANDLER_CATCH => Some(catch_action),
+ -                                        _ => unreachable!(),
+--                                    }
++-                                    };
++-                                    gcc_except_table_data.call_sites.0.push(CallSite {
++-                                        start: u64::from(call_site.ret_addr - 1),
++-                                        length: 1,
++-                                        landing_pad,
++-                                        action_entry,
++-                                    });
+ -                                }
+ -                                _ => unreachable!(),
+ -                            }
+@@ -577,10 +570,10 @@
+ -                                }
+ -                            }
+ +                    for &handler in call_site.exception_handlers {
+-+                        let FinalizedMachExceptionHandler::Tag(tag, landing_pad) = handler else {
+++                        let MachExceptionHandler::Tag(tag, landing_pad) = handler else {
+ +                            unreachable!()
+                          };
+-+                        call_sites.push((call_site.ret_addr, Some((landing_pad, tag.as_u32()))));
+++                        call_sites.push((call_site.ret_addr, Some((landing_pad.as_offset(), tag.as_u32()))));
+                      }
+ -
+ -                    module.define_data(lsda, &data).unwrap();
+@@ -661,7 +654,7 @@
+          let mut eh_frame = EhFrame::from(super::emit::WriterRelocate::new(self.endian));
+          self.frame_table.write_eh_frame(&mut eh_frame).unwrap();
+  
+-@@ -310,6 +307,64 @@
++@@ -303,6 +307,64 @@
+      }
+  }
+  
+@@ -736,7 +729,7 @@
+  }
+  
+  fn make_module(tcx: TyCtxt<'_>, cgu_name: &str) -> AotModule {
+-@@ -77,6 +78,7 @@
++@@ -81,6 +82,7 @@
+          debug_context,
+          codegened_functions,
+          global_asm,
+@@ -744,7 +737,7 @@
+      }
+  }
+  
+-@@ -185,6 +187,7 @@
++@@ -189,6 +191,7 @@
+              }
+              MonoItem::Static(def_id) => {
+                  let data_id = crate::constant::codegen_static(tcx, &mut module.module, def_id);
+@@ -752,7 +745,7 @@
+                  if let Some(debug_context) = module.debug_context.as_mut() {
+                      debug_context.define_static(tcx, &mut type_dbg, def_id, data_id);
+                  }
+-@@ -227,6 +230,7 @@
++@@ -231,6 +234,7 @@
+                  &mut aot_module.module,
+                  aot_module.debug_context.as_mut(),
+                  &mut aot_module.global_asm,
+@@ -760,7 +753,7 @@
+                  codegened_func,
+              );
+          }
+-@@ -234,7 +238,7 @@
++@@ -238,7 +242,7 @@
+  
+      let global_asm_object_file =
+          prof.generic_activity_with_arg("compile assembly", &*cgu_name).run(|| {
+@@ -769,7 +762,7 @@
+                  return Ok::<_, String>(None);
+              }
+  
+-@@ -242,6 +246,7 @@
++@@ -246,6 +250,7 @@
+              crate::global_asm::compile_global_asm(
+                  &aot_module.global_asm_config,
+                  aot_module.global_asm,
+@@ -914,7 +907,7 @@
+                  "unsupported AArch64 llvm intrinsic {}; replacing with trap",
+ --- a/src/intrinsics/llvm_x86.rs
+ +++ b/src/intrinsics/llvm_x86.rs
+-@@ -1346,6 +1346,8 @@
++@@ -1363,6 +1363,8 @@
+              );
+          }
+  
+@@ -925,7 +918,7 @@
+                  .dcx()
+ --- a/src/intrinsics/mod.rs
+ +++ b/src/intrinsics/mod.rs
+-@@ -764,18 +764,28 @@
++@@ -689,18 +689,28 @@
+          sym::volatile_load | sym::unaligned_volatile_load => {
+              intrinsic_args!(fx, args => (ptr); intrinsic);
+  
+@@ -961,7 +954,7 @@
+              // FIXME actually do nontemporal stores if requested (but do not just emit MOVNT on x86;
+              // see the LLVM backend for details)
+              let dest = CPlace::for_ptr(Pointer::new(ptr), val.layout());
+-@@ -1457,6 +1467,10 @@
++@@ -1483,6 +1493,10 @@
+                  fx.bcx.set_cold_block(catch_block);
+                  let exception = fx.bcx.append_block_param(catch_block, pointer_ty(fx.tcx));
+                  fx.bcx.ins().call_indirect(catch_fn_sig, catch_fn, &[data, exception]);
+@@ -972,7 +965,7 @@
+                  let layout = fx.layout_of(fx.tcx.types.bool);
+                  let ret_val = CValue::by_val(fx.bcx.ins().iconst(types::I8, 1), layout);
+                  ret.write_cvalue(fx, ret_val);
+-@@ -1595,3 +1609,38 @@
++@@ -1621,3 +1635,38 @@
+      fx.bcx.ins().jump(ret_block, &[]);
+      Ok(())
+  }
+@@ -1013,7 +1006,7 @@
+ +}
+ --- a/src/lib.rs
+ +++ b/src/lib.rs
+-@@ -25,6 +25,7 @@
++@@ -26,6 +26,7 @@
+  #[cfg(feature = "jit")]
+  extern crate rustc_structures;
+  extern crate rustc_symbol_mangling;
+@@ -1021,7 +1014,7 @@
+  extern crate rustc_target;
+  
+  // This prevents duplicating functions and statics that are already part of the host rustc process.
+-@@ -57,6 +58,7 @@
++@@ -58,6 +59,7 @@
+  mod cast;
+  mod codegen_f16_f128;
+  mod codegen_i128;
+@@ -1029,7 +1022,7 @@
+  mod common;
+  mod compiler_builtins;
+  mod config;
+-@@ -73,11 +75,15 @@
++@@ -74,11 +76,15 @@
+  mod optimize;
+  mod pointer;
+  mod pretty_clif;
+@@ -1072,8 +1065,8 @@
+  }
+  
+  impl<T: Module> UnwindModule<T> {
+-     pub(crate) fn new(mut module: T, pic_eh_frame: bool) -> Self {
+-         let unwind_context = UnwindContext::new(&mut module, pic_eh_frame);
++     pub(crate) fn new(mut module: T, eh_personality: &str, pic_eh_frame: bool) -> Self {
++         let unwind_context = UnwindContext::new(&mut module, eh_personality, pic_eh_frame);
+ -        UnwindModule { module, unwind_context }
+ +        UnwindModule { module, unwind_context, rattle: Rattle::default() }
+      }
+--- a/rattle/rustc/codegen/toolchain
++++ b/rattle/rustc/codegen/toolchain
+@@ -1 +1 @@
+-1.100.1
++1.101.0
+--- a/rattle/rustc/codegen/windows.rs
++++ b/rattle/rustc/codegen/windows.rs
+@@ -24,13 +24,17 @@
+     calls: Option<Vec<u8>>,
+ }
+ 
+-#[derive(Default)]
+ pub(crate) struct Tables {
+     entries: Vec<Entry>,
+     personality: Option<FuncId>,
++    personality_name: String,
+ }
+ 
+ impl Tables {
++    pub(crate) fn new(personality: &str) -> Tables {
++        Tables { entries: Vec::new(), personality: None, personality_name: personality.into() }
++    }
++
+     /// Adds a function with its `UNWIND_INFO`, and what the personality function reads about its
+     /// calls.
+     pub(crate) fn add(
+@@ -48,7 +52,7 @@
+                     return msvc::declare_handler(module);
+                 }
+                 let signature = module.make_signature();
+-                module.declare_function("rust_eh_personality", Linkage::Import, &signature).unwrap()
++                module.declare_function(&self.personality_name, Linkage::Import, &signature).unwrap()
+             });
+         }
+         self.entries.push(Entry { func_id, size, info, calls });

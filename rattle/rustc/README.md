@@ -8,7 +8,7 @@ rustc/codegen/build.sh          # writes the backend and rustc-rattle to rustc/c
 RUSTC_WRAPPER=$PWD/rustc/codegen/target/rustc-rattle cargo +1.100.1 build
 ```
 
-The backend is a part of one version of rustc, which [`toolchain`](codegen/toolchain) names, and only works with that one. `hook.patch` has to be ported to use another.
+The backend is a part of one version of rustc, which [`toolchain`](codegen/toolchain) names, and only works with that one. `hook.patch` has to be ported to use another. For Rust 1.101.0, run `git apply rattle/rustc/codegen/1.101.0.patch` from the repository's root before building. That port passes the comparisons with LLVM and the tests of four of the planner's crates, and is much less tested than 1.100.1.
 
 On Windows, run these commands in Git Bash with the `x86_64-pc-windows-msvc` toolchain.
 
